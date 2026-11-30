@@ -156,7 +156,12 @@ export function createSchedule(
 ): Schedule {
   const { owner = null, parallel = true, pipeline = false } = options;
   assert(plan && Array.isArray(plan.resources), 'Schedule needs a plan with resources[].');
-  assert(Array.isArray(deployers) && deployers.length > 0, 'Supply at least one deployer address.');
+  assert(
+    Array.isArray(deployers) &&
+      (deployers.length > 0 ||
+        !plan.resources.some(({ action }) => ['deploy', 'call'].includes(action))),
+    'Supply at least one deployer address for transaction actions.',
+  );
   assert(
     deployers.every(isUserAddress),
     'Every deployer must be an Ethereum address with a valid mixed-case checksum.',
@@ -182,7 +187,7 @@ export function createSchedule(
   const satisfied = new Set(
     plan.resources.filter((resource) => resource.action === 'reuse').map((resource) => resource.id),
   );
-  // Nonempty by the assert above.
+  // Transaction actions require a nonempty pool above.
   const primary = pool[0]!;
   const actions = plan.resources.flatMap((resource, order): PendingAction[] => {
     const { action } = resource;

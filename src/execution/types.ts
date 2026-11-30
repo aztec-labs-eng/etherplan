@@ -9,6 +9,7 @@ import type {
   Plan,
   PlanAction,
   PlannedResource,
+  PlannedRetirement,
   PlannedTransaction,
   PreparedResource,
   PreparedResources,
@@ -1000,6 +1001,8 @@ export interface ApplyResult {
   transactions: SentTransaction[];
   rebroadcasts: { actionId: ResourceId; transactionHash: Hash }[];
   resources: ResourceOutcomeSummary[];
+  /** Present only after approved retirements have committed. */
+  retirements?: PlannedRetirement[];
   schedule?: Schedule;
   lockRecovered: LocalLockHolder | null;
   journal: { file: string | null; tornTailRemoved: boolean };

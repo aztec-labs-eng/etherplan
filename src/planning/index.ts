@@ -19,6 +19,7 @@ import {
   verifyResourceTracked,
 } from '../verification/index.ts';
 import { recoveryProof } from '../recovery.ts';
+import { validateState } from '../state/index.ts';
 import { assertPinnedAbsent } from '../verification/pinned-runtime.ts';
 import type { Block } from 'viem';
 import type { ContractStateResource, StateFile } from '../state/types.ts';
@@ -44,6 +45,7 @@ import type {
   PlanAction,
   PlanObservation,
   PlannedResource,
+  PlannedRetirement,
   PreparedContract,
   PreparedResource,
   SaltChange,
@@ -350,6 +352,25 @@ async function verifyRetrying(
   }
 }
 
+/** The complete state/configuration difference, independent of addresses and dependency graphs. */
+export function planRetirements(
+  state: StateFile | null,
+  declared: ReadonlySet<string>,
+): PlannedRetirement[] {
+  if (!state) return [];
+  return Object.keys(state.resources)
+    .filter((id) => !declared.has(id))
+    .sort()
+    .map((id) => ({
+      id: id as ResourceId,
+      kind: id.split(':')[0] as PlannedRetirement['kind'],
+      address: state.resources[id as ResourceId]!.address,
+      action: 'retire',
+      reason: 'absent from current configuration',
+      recordHash: hashJson(state.resources[id as ResourceId]),
+    }));
+}
+
 /**
  * Builds a plan from one observed chain block. Resolves values in resolution order,
  * evaluates unsafe dependents in execution order, and confirms the
@@ -375,19 +396,10 @@ export async function createPlan({
     'Plan needs a read-only chain client.',
   );
   const spec = parseSpec(specInput);
-  if (spec.modules || state?.moduleRoot) {
-    const owned = new Set(spec.contracts.map((item) => `contract:${item.id}`));
-    const omitted = Object.keys(state?.resources ?? {}).filter(
-      (id) => id.startsWith('contract:') && !owned.has(id),
-    );
-    assert(
-      omitted.length === 0,
-      `Module root omitted owned contracts: ${omitted.join(', ')}. Use the complete root, or remove them from state with etherplan state rm.`,
-    );
-  }
   const described = usesDependencyPlan(spec);
   const ordered = graph(spec);
   const { resources } = prepareResources(spec, ordered, artifacts);
+  const retirements = planRetirements(state, new Set(resources.map(({ id }) => id)));
   const chainId = await client.getChainId();
   assert(chainId === spec.chainId, `Connected to chain ${chainId}; spec requires ${spec.chainId}.`);
   const genesis = await client.getBlock({ blockNumber: 0n });
@@ -551,17 +563,18 @@ export async function createPlan({
     artifactHashes,
     resources: planned,
   };
-  const fields: DistributiveOmit<Plan, 'planHash'> = described
-    ? {
-        formatVersion: 2,
-        ...base,
-        dependencyMode: dependencyMode(spec),
-        graphs: dependencyGraphs(ordered),
-        executionWaves: executionWaves(planned),
-        executionAssumptions: spec.executionAssumptions ?? [],
-        warnings: dependencyWarnings(spec, ordered),
-      }
-    : { formatVersion: 1, ...base };
+  const fields: DistributiveOmit<Plan, 'planHash'> =
+    described || retirements.length > 0
+      ? {
+          formatVersion: 2,
+          ...base,
+          dependencyMode: dependencyMode(spec),
+          graphs: dependencyGraphs(ordered),
+          executionWaves: executionWaves(planned),
+          executionAssumptions: spec.executionAssumptions ?? [],
+          warnings: dependencyWarnings(spec, ordered),
+        }
+      : { formatVersion: 1, ...base };
   if (maxSpendWei !== null) {
     assert(
       (typeof maxSpendWei === 'string' || typeof maxSpendWei === 'bigint') &&
@@ -636,5 +649,15 @@ export async function createPlan({
       waves: schedule.waves,
     };
   }
-  return { ...fields, planHash: hashJson(fields) };
+  const result =
+    fields.formatVersion === 2 && retirements.length > 0
+      ? {
+          ...fields,
+          formatVersion: 3 as const,
+          mode: 'normal' as const,
+          stateSnapshot: validateState(state),
+          retirements,
+        }
+      : fields;
+  return { ...result, planHash: hashJson(result) };
 }

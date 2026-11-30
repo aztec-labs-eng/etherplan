@@ -4,11 +4,9 @@ Part of [Shared deployment operations](index.md).
 
 `etherplan state rm` makes state forget resources. It sends no transaction: each contract stays on chain, and the journal keeps every record. Terraform's `terraform state rm` does the same.
 
-Use it when a root stops managing contracts it owns, for example when another root takes over one of its modules. A [module root](../project/modules.md) refuses to plan once it stops calling a contract it owns, and the error lists those contracts. Remove the module call from the project first. Then remove its resources from state, and plan again:
+Ordinary planning already proposes retirement for every recorded resource omitted from the current root. Prefer reviewing and applying that plan: retirement happens together with the final verified state write. Use `state rm` when you deliberately need a separate manual state edit, for example during ownership handoff between roots. Remove the declarations first, then name the records to forget:
 
 ```sh
-etherplan plan --backend backend.json --deployers 0xYourDeployer --max-spend-wei 100000000000000000
-# Module root omitted owned contracts: contract:module1_5_moved_item. ...
 etherplan state rm --backend backend.json --resources contract:module1_5_moved_item
 etherplan plan --backend backend.json --deployers 0xYourDeployer --max-spend-wei 100000000000000000
 ```
@@ -17,7 +15,7 @@ Without `--backend`, it edits the local state file, as `plan` and `apply` would 
 
 ## What it checks
 
-Name every resource by its ID, separated by commas. Every resource of one module instance shares the instance's prefix, such as `module1_5_moved_`. The resources include calls and externals, which the planning error doesn't list, so read the state's `resources` for the complete list.
+Name every resource by its ID, separated by commas. Every resource of one module instance shares the instance's prefix, such as `module1_5_moved_`. Resources include calls and externals; read the state's `resources` for the complete list. Unlike automatic plan retirement, manual `state rm` also applies the associated-call rule below.
 
 With a contract, `state rm` also removes its calls: each call record on the address of that contract, which is a call on the contract or the call that created it. It keeps a call that the project still declares, because a root can call a contract that it no longer owns. The report lists the calls that it removed. It removes no other record that you didn't name: name each external, and each call that has another target.
 

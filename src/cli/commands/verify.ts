@@ -19,15 +19,25 @@ export async function verify(context: ChainCommandContext): Promise<void> {
       resource.observation,
     ),
   );
-  const status = resources.every(
-    (resource) => resource.status === 'verified' && resource.action === 'reuse',
-  )
-    ? 'verified'
-    : resources.some((resource) => resource.status === 'conflict' || resource.action === 'conflict')
-      ? 'conflict'
-      : 'unverified';
+  const retirements = plan.formatVersion === 3 ? plan.retirements : [];
+  const status =
+    retirements.length === 0 &&
+    resources.every((resource) => resource.status === 'verified' && resource.action === 'reuse')
+      ? 'verified'
+      : resources.some(
+            (resource) => resource.status === 'conflict' || resource.action === 'conflict',
+          )
+        ? 'conflict'
+        : 'unverified';
   if (context.options.json)
-    print({ formatVersion: 1, chain: plan.chain, observed: plan.observed, status, resources });
+    print({
+      formatVersion: 1,
+      chain: plan.chain,
+      observed: plan.observed,
+      status,
+      resources,
+      ...(retirements.length ? { retirements } : {}),
+    });
   else process.stdout.write(`\n${formatVerifyReport(plan)}`);
   if (status !== 'verified') process.exitCode = 1;
 }

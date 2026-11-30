@@ -249,6 +249,9 @@ export function summary(
     transactions: ctx.sent,
     rebroadcasts: ctx.rebroadcasts,
     resources,
+    ...(ctx.plan.formatVersion === 3 && ctx.state.written && status === 'applied'
+      ? { retirements: ctx.plan.retirements }
+      : {}),
     ...(ctx.schedule ? { schedule: ctx.schedule } : {}),
     lockRecovered: ctx.lock.recovered,
     journal: { file: ctx.journal.file, tornTailRemoved: ctx.journal.tornTail !== null },

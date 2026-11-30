@@ -81,6 +81,7 @@ export type {
   Plan,
   PlanAction,
   PlannedResource,
+  PlannedRetirement,
   PreparedResource,
   PreparedResources,
 } from './planning/types.ts';

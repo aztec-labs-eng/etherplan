@@ -9,7 +9,7 @@ export interface DeferredAction {
   waitingFor: ResourceId[];
 }
 
-/** Dependency-ordered waves of resource IDs, saved in a format 2 plan as `executionWaves`. */
+/** Dependency-ordered waves of resource IDs, saved in format 2 and 3 plans as `executionWaves`. */
 export interface ExecutionWaves {
   waves: ResourceId[][];
   deferred: DeferredAction[];

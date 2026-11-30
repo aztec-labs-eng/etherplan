@@ -307,8 +307,26 @@ export interface PlanV2 extends PlanBase {
   warnings: string[];
 }
 
+/** A recorded resource absent from the current root; retirement changes state only. */
+export interface PlannedRetirement {
+  id: ResourceId;
+  kind: PreparedResource['kind'];
+  address: Address;
+  action: 'retire';
+  reason: 'absent from current configuration';
+  recordHash: Hash;
+}
+
+/** Normal deployment planning with explicit, approved state retirements. */
+export interface PlanV3 extends Omit<PlanV2, 'formatVersion'> {
+  formatVersion: 3;
+  mode: 'normal';
+  stateSnapshot: StateFile;
+  retirements: PlannedRetirement[];
+}
+
 /** The plan file. Disk shape: decimal strings for quantities, never bigint. */
-export type Plan = PlanV1 | PlanV2;
+export type Plan = PlanV1 | PlanV2 | PlanV3;
 
 /** Signer addresses for a plan; `deployers[0]` alone is used unless `parallel`. */
 export interface PlanSignerInput {

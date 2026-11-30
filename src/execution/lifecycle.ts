@@ -1,4 +1,6 @@
 import { hashJson } from '../identity.ts';
+import { removeResources } from '../state/index.ts';
+import { liveTransactions } from './journal.ts';
 import { createSchedule, normalizeNamedSigners } from '../scheduling/index.ts';
 import { preflight } from './preflight.ts';
 import { ApplyError } from './errors.ts';
@@ -69,7 +71,8 @@ async function persist(ctx: ApplyContext): Promise<StateWriteResult> {
     const outcome = ctx.outcomes.get(resource.id);
     return outcome && 'verification' in outcome;
   });
-  if (verified.length === 0)
+  const retirements = ctx.plan.formatVersion === 3 ? ctx.plan.retirements : [];
+  if (verified.length === 0 && retirements.length === 0)
     return { file: ctx.stateFile, written: false, reason: 'No resource is verified yet.' };
   const current = await ctx.readState();
   assertFreshState(ctx, current.value);
@@ -109,7 +112,11 @@ async function persist(ctx: ApplyContext): Promise<StateWriteResult> {
   }
   if (!state)
     throw new ApplyError('stale-state', 'Verified resources did not produce a state file.');
-  const recorded = state;
+  // A completed ordinary apply may be retried with its original approved plan.
+  const retiredIds = retirements
+    .map(({ id }) => id)
+    .filter((id) => Object.hasOwn(state.resources, id));
+  const recorded = retiredIds.length > 0 ? removeResources(state, retiredIds) : state;
   await timed(ctx, 'state-commit', async () => {
     await assertCanonicalSnapshot(ctx, snapshot);
     await ctx.lock.assertHeld?.();
@@ -149,6 +156,16 @@ async function run(ctx: ApplyContext): Promise<ApplyResult> {
     throw new ApplyError('wrong-chain', 'State belongs to a different chain than the saved plan.');
   }
   assertFreshState(ctx, ctx.stateSnapshot);
+  if (ctx.plan.formatVersion === 3) {
+    const foreign = liveTransactions(ctx.journal.records).find(
+      ({ latest }) => latest.planHash !== ctx.plan.planHash,
+    );
+    if (foreign)
+      throw new ApplyError(
+        'plan-mismatch',
+        `An unfinished transaction belongs to plan ${foreign.latest.planHash}. Resume that plan first.`,
+      );
+  }
   const ownerActions = ctx.plan.resources.filter(
     (resource) => ['deploy', 'call'].includes(resource.action) && roleOf(resource) === 'owner',
   );
@@ -193,6 +210,7 @@ async function run(ctx: ApplyContext): Promise<ApplyResult> {
   }
   if (
     pinned &&
+    (hasWrites || ctx.plan.formatVersion !== 3) &&
     (hashJson(deployers) !== hashJson(pinned.deployers) ||
       owner !== pinned.owner ||
       hashJson(named) !== hashJson(pinned.named ?? {}) ||

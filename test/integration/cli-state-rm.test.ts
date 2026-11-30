@@ -97,9 +97,11 @@ test('state rm lets a module root drop a module it no longer calls, and the root
   const nonce = await anvil.rpc('eth_getTransactionCount', [owner, 'latest']);
 
   await writeRoot(['kept']);
-  failed(
-    runCli([...planArgs, '--out', '-']),
-    new RegExp(`Module root omitted owned contracts: ${moved}\\. .*etherplan state rm`),
+  const retirement = succeeded(runCli([...planArgs, '--json', '--out', '-']));
+  assert.equal(retirement.formatVersion, 3);
+  assert.deepEqual(
+    retirement.retirements.map(({ id }) => id),
+    [moved],
   );
   failed(
     runCli(['state', 'rm', '--resources', `${moved},${kept}`]),
@@ -139,4 +141,29 @@ test('state rm needs resource ids and explains itself', () => {
   assert.equal(help.status, 0);
   assert.match(help.stdout, /Usage: etherplan state rm \[options\]/);
   assert.match(help.stdout, /Remove resources from state without touching the chain\./);
+});
+
+test('disabled resources retire through normal CLI apply without keys or spend options', async () => {
+  const moduleFile = file('item/main.ethp');
+  await writeFile(
+    moduleFile,
+    (await readFile(moduleFile, 'utf8')).replace(
+      'artifact           =',
+      'enabled            = false\n  artifact           =',
+    ),
+  );
+  const before = await readFile(stateFile(), 'utf8');
+  const journal = await readFile(`${stateFile()}.journal.jsonl`, 'utf8');
+  const plan = succeeded(runCli(['plan', '--json', '--out', 'retirement.json']));
+  assert.deepEqual(plan.resources, []);
+  assert.deepEqual(
+    plan.retirements.map(({ id }) => id),
+    [kept],
+  );
+  assert.equal(await readFile(stateFile(), 'utf8'), before);
+  const result = succeeded(runCli(['apply', '--json', '--plan', 'retirement.json']));
+  assert.equal(result.status, 'applied');
+  assert.equal(result.transactionsSigned, 0);
+  assert.deepEqual(JSON.parse(await readFile(stateFile(), 'utf8')).resources, {});
+  assert.equal(await readFile(`${stateFile()}.journal.jsonl`, 'utf8'), journal);
 });

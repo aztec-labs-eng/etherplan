@@ -17,6 +17,7 @@ function applyCounts(result: ApplyResult): string {
   const counts = [
     [applied('deploy'), 'deployed', 'deployed'],
     [applied('call'), 'call executed', 'calls executed'],
+    [result.retirements?.length ?? 0, 'retired', 'retired'],
     [
       result.resources.filter((resource) => resource.outcome === 'reused').length,
       'reused',
@@ -61,6 +62,10 @@ export function formatApplyReport(result: ApplyResult): string {
     if (transaction.actionId.startsWith('contract:') && resource && 'address' in resource)
       lines.push(`    address  ${resource.address}`);
   }
+  for (const resource of result.retirements ?? [])
+    lines.push(
+      `  ${resource.id}: RETIRED at ${resource.address} (state only; on-chain resource remains).`,
+    );
   const reason = result.stoppedAt?.message ?? 'Execution did not complete';
   lines.push(
     '',
@@ -98,9 +103,14 @@ export function formatVerifyReport(plan: Plan): string {
       for (const reason of reasons) lines.push(`    ${reason}`);
     }
   }
+  const retirements = plan.formatVersion === 3 ? plan.retirements : [];
+  if (retirements.length)
+    lines.push(
+      `Pending state retirements: ${retirements.length}. Apply an approved plan to retire them.`,
+    );
   lines.push(
     '',
-    `${counts.unverified || counts.conflict ? 'Verification incomplete' : 'Verification complete'}: ${countText(counts.verified, 'verified', 'verified')}, ${countText(counts.unverified, 'unverified', 'unverified')}, ${countText(counts.conflict, 'conflict')}.`,
+    `${counts.unverified || counts.conflict || retirements.length ? 'Verification incomplete' : 'Verification complete'}: ${countText(counts.verified, 'verified', 'verified')}, ${countText(counts.unverified, 'unverified', 'unverified')}, ${countText(counts.conflict, 'conflict')}.`,
   );
   return `${lines.join('\n')}\n`;
 }
@@ -140,11 +150,18 @@ export function formatPlanReport(plan: Plan, project: string, workspace: string)
       for (const reason of reasons) lines.push(`    ${reason}`);
     }
   }
-  const warnings = plan.formatVersion === 2 ? plan.warnings : [];
+  const retirements = plan.formatVersion === 3 ? plan.retirements : [];
+  for (const resource of retirements)
+    lines.push(
+      `  ${resource.id}: RETIRE at ${resource.address} (state retirement only; on-chain resource remains).`,
+      `    ${resource.reason}.`,
+    );
+  const warnings = plan.formatVersion !== 1 ? plan.warnings : [];
   for (const warning of warnings) lines.push(`Warning: ${warning}`);
   const totals = [
     [counts.deploy, 'deployment'],
     [counts.call, 'call'],
+    [retirements.length, 'retirement'],
     [counts.verify, 'verification'],
     [counts.reuse, 'reuse'],
     [counts.conflict, 'conflict'],
@@ -157,7 +174,7 @@ export function formatPlanReport(plan: Plan, project: string, workspace: string)
   const blocked = counts.conflict + counts.unverified > 0;
   lines.push(
     '',
-    `${blocked ? 'Plan blocked' : 'Plan complete'}: ${!blocked && counts.deploy + counts.call + counts.verify === 0 ? `no changes; ${countText(counts.reuse, 'resource')} reused` : summary}${warnings.length ? `; ${countText(warnings.length, 'warning')}` : ''}.`,
+    `${blocked ? 'Plan blocked' : 'Plan complete'}: ${!blocked && counts.deploy + counts.call + counts.verify + retirements.length === 0 ? `no changes; ${countText(counts.reuse, 'resource')} reused` : summary}${warnings.length ? `; ${countText(warnings.length, 'warning')}` : ''}.`,
   );
   return `${lines.join('\n')}\n`;
 }
