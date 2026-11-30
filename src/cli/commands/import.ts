@@ -1,23 +1,30 @@
+import { zeroAddress } from 'viem';
 import { acquireLock } from '../../execution/index.ts';
+import { acquireLeases, readStoredJournal } from '../../execution/backends.ts';
+import { liveTransactions } from '../../execution/journal.ts';
+import { canonicalLocalFile } from '../../execution/lock.ts';
+import type { JournalRecord } from '../../execution/types.ts';
 import { prepareResources } from '../../planning/index.ts';
-import { importResource, readState, writeStateAtomic } from '../../state/index.ts';
+import { importResource, readState, validateState, writeStateAtomic } from '../../state/index.ts';
 import { verifyResource } from '../../verification/index.ts';
 import type { Artifacts } from '../../artifacts/types.ts';
 import type { OrderedNode, ParsedSpec } from '../../spec/types.ts';
-import type { ChainIdentity, Client, ResourceId } from '../../types.ts';
+import type { Address, ChainIdentity, Client, ResourceId } from '../../types.ts';
 import type { VerificationResult } from '../../verification/types.ts';
 import type { CliOptions } from '../options.ts';
 import { print } from '../shared.ts';
-import { planningJournal } from '../environment.ts';
+import { backendFromFile, planningJournal } from '../environment.ts';
+import type { Backend } from '../environment.ts';
 import type { ChainCommandContext } from './context.ts';
 
-async function importOne({
+export async function importOne({
   spec,
   ordered,
   artifacts,
   client,
   options,
   stateFile,
+  backend,
 }: {
   spec: ParsedSpec;
   ordered: OrderedNode[];
@@ -25,6 +32,7 @@ async function importOne({
   client: Client;
   options: CliOptions;
   stateFile: string;
+  backend?: Backend | undefined;
 }): Promise<void> {
   if (!options.id?.startsWith('contract:')) throw new Error('import needs --id contract:<name>.');
   const { resources } = prepareResources(spec, ordered, artifacts);
@@ -32,7 +40,27 @@ async function importOne({
   const selected = byId.get(options.id as ResourceId);
   if (!selected || selected.kind !== 'contract')
     throw new Error(`Unknown contract resource ${options.id}.`);
-  const lock = await acquireLock(`${stateFile}.lock`, { planHash: 'import' });
+  const signers = backend
+    ? [
+        ...new Set(
+          (await readStoredJournal(backend.journalStore, backend.scope)).flatMap((record) =>
+            'signer' in record && record.signer ? [record.signer.toLowerCase() as Address] : [],
+          ),
+        ),
+      ]
+    : [];
+  const leases = backend
+    ? await acquireLeases({
+        lockProvider: backend.lockProvider,
+        scope: backend.scope,
+        addresses: signers.length ? signers : [zeroAddress],
+        planHash: undefined,
+        ...(backend.ttlMs ? { ttlMs: backend.ttlMs } : {}),
+      })
+    : null;
+  const lock =
+    leases ??
+    (await acquireLock(`${await canonicalLocalFile(stateFile)}.lock`, { planHash: 'import' }));
   try {
     const chainId = await client.getChainId();
     if (chainId !== spec.chainId)
@@ -42,8 +70,26 @@ async function importOne({
     if (!genesis.hash || !observed.hash || observed.number === null)
       throw new Error('Chain block is missing its hash or number.');
     const chain: ChainIdentity = { id: chainId, genesisHash: genesis.hash };
-    const current = await readState(stateFile);
-    const journalRecords = await planningJournal(stateFile, options);
+    const stored = backend ? await backend.stateStore.read(backend.scope) : null;
+    if (backend && !stored)
+      throw new Error('The backend scope has no state. Run init before importing.');
+    const current = backend ? validateState(stored!.value) : await readState(stateFile);
+    const journalRecords = await planningJournal(stateFile, options, backend);
+    if (backend) {
+      if (
+        journalRecords.some(
+          (record) =>
+            'signer' in record &&
+            record.signer &&
+            !signers.includes(record.signer.toLowerCase() as Address),
+        )
+      )
+        throw new Error('Journal signers changed while acquiring import leases. Retry import.');
+      if (liveTransactions(journalRecords as JournalRecord[]).length)
+        throw new Error(
+          'The scope has an unresolved transaction. Resume it with apply before importing.',
+        );
+    }
     const checked = new Map<ResourceId, VerificationResult>();
     async function verifyDependency(id: ResourceId): Promise<VerificationResult> {
       const previous = checked.get(id);
@@ -85,10 +131,18 @@ async function importOne({
       verification,
       state: current,
       chain,
-      creationTransactionHash: options['creation-tx'] ?? null,
+      creationTransactionHash:
+        options['creation-tx'] ??
+        current?.resources[selected.id]?.provenance?.creationTransactionHash ??
+        null,
       rebaseline: options.rebaseline ?? false,
     });
-    await writeStateAtomic(stateFile, state);
+    await lock.assertHeld();
+    if (backend && leases)
+      await backend.stateStore.compareAndSwap(backend.scope, stored!.version, state, {
+        fence: leases.fence,
+      });
+    else await writeStateAtomic(stateFile, state);
     const record = state.resources[selected.id];
     if (!record) throw new Error(`Imported resource ${selected.id} is missing from state.`);
     const lastRevision = record.artifactRevisions?.at(-1);
@@ -104,7 +158,7 @@ async function importOne({
       ...(options.rebaseline
         ? { artifactHash: record.artifactHash, previousArtifactHash: lastRevision?.artifactHash }
         : {}),
-      stateFile,
+      ...(backend ? { scope: backend.scope } : { stateFile }),
     });
   } finally {
     await lock.release();
@@ -112,6 +166,11 @@ async function importOne({
 }
 export async function importCommand(context: ChainCommandContext): Promise<void> {
   const { options } = context;
-  if (options.backend) throw new Error('import with a production backend is not yet supported.');
-  await importOne(context);
+  const backend = options.backend
+    ? await backendFromFile(options.backend, {
+        id: await context.client.getChainId(),
+        genesisHash: (await context.client.getBlock({ blockNumber: 0n })).hash,
+      })
+    : undefined;
+  await importOne({ ...context, backend });
 }
