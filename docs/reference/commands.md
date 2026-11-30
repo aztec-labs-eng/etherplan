@@ -12,7 +12,7 @@ Part of [CLI reference](index.md).
 | `plan` | Yes | No | Live-chain comparison and saved plan. |
 | `schedule` | Yes | No | Signer lanes and execution waves. |
 | `verify` | Yes | No | Live-chain verification. |
-| `import` | Yes | No | Verified existing contract recorded in local state. |
+| `import` | Yes | No | Verified existing contract recorded in local or AWS state. |
 | `apply` | Yes | **Yes** | Approved writes and verified state. |
 | `output` | Local: no; backend: yes | No | Recorded contract and external addresses. |
 | `state rm` | Local: no; backend: yes | No | Named resources removed from state; the chain and journal are unchanged. |
@@ -23,7 +23,7 @@ Part of [CLI reference](index.md).
 | `state push` | Yes | No | A pulled scope written into an empty AWS scope. |
 | `state mv` | No | No | A resource moved from one pulled scope file to another, under another ID. |
 
-`graph`, `impact`, and `compile` check structure without loading artifacts. `validate` and `adapters` also load artifacts and ABIs. Live commands check all of those plus the chain. `output` reports saved addresses, so use `verify` when you need a current on-chain check. `import` updates local state but does not broadcast a transaction. [`state rm`](../operations/state-rm.md) removes resources from state, also without a transaction.
+`graph`, `impact`, and `compile` check structure without loading artifacts. `validate` and `adapters` also load artifacts and ABIs. Live commands check all of those plus the chain. `output` reports saved addresses, so use `verify` when you need a current on-chain check. `import` updates local or AWS state but does not broadcast a transaction. [`state rm`](../operations/state-rm.md) removes resources from state, also without a transaction.
 
 For options, run `etherplan <command> --help`. Continue with [project files](../project/index.md), [plan and apply](../deploy/index.md), or [environment variables](environment.md).
 

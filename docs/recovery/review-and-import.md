@@ -17,7 +17,7 @@ etherplan import --id contract:accountFactory --state path/to/state.json
 
 Set `ETH_RPC_URL` to the intended chain before running the command. Omit `--creation-tx`: that option requires the creation replay that failed. `import` sends no transaction and succeeds only if Etherplan can verify the live code and declared checks. It records **import provenance**, not a verified creation-transaction proof. Keep the transaction and your review evidence separately. Then create a fresh plan with the same state and journal and confirm that the imported resource is `reuse` before applying any remaining actions.
 
-The CLI `import` command does not currently support the production backend. Do not copy local import state into a production backend as a substitute for its recovery process.
+For an initialized AWS scope, use `etherplan import --backend backend.json --id contract:accountFactory`. The same verification rules apply. Resume any unresolved transaction first; import preserves the journal and unrelated state. Then create a fresh backend plan. Local import plus `state push` cannot merge into an existing scope.
 
 This limitation is tracked in [issue #28](https://github.com/randyquaye/etherplan/issues/28).
 
