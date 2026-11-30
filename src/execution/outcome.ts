@@ -116,14 +116,29 @@ interface ReadSnapshot {
 }
 
 /**
- * Selects the latest block for one verification boundary. Each client gets one view that shares
+ * Selects a latest block at or above the receipt floor. Each client gets one view that shares
  * its identical reads. The views end with the boundary, so a later boundary reads the chain again.
  */
-async function openSnapshot(ctx: ApplyContext): Promise<ReadSnapshot> {
-  const block = await retryRead(
-    () => ctx.client.getBlock({ blockTag: 'latest' }),
-    receiptRetryOptions(ctx.config),
-  );
+async function openSnapshot(ctx: ApplyContext, minimumBlock = 0n): Promise<ReadSnapshot> {
+  const retry = receiptRetryOptions(ctx.config);
+  let block = await retryRead(() => ctx.client.getBlock({ blockTag: 'latest' }), retry);
+  while (block.number < minimumBlock) {
+    if (Date.now() >= retry.deadline)
+      throw new ApplyError(
+        'dependency',
+        `Verification block ${block.number} is behind dependency receipt block ${minimumBlock}.`,
+        {
+          retryable: true,
+          evidence: {
+            blockNumber: String(block.number),
+            blockHash: block.hash,
+            minimumBlockNumber: String(minimumBlock),
+          },
+        },
+      );
+    await pause(Math.min(retry.pollIntervalMs, Math.max(0, retry.deadline - Date.now())));
+    block = await retryRead(() => ctx.client.getBlock({ blockTag: 'latest' }), retry);
+  }
   const views = new Map<Client, Client>();
   return {
     number: block.number,
@@ -953,7 +968,11 @@ export async function checkExecutionDependencies(
 ): Promise<void> {
   // List each distinct dependency with the first action that needs it, in plan order, up to the
   // first dependency that is not complete. A failure is reported in this order.
-  const required = new Map<ResourceId, { item: PreparedAction; dependency: PreparedAction }>();
+  const required = new Map<
+    ResourceId,
+    { item: PreparedAction; dependency: PreparedAction; options: VerifyOptions }
+  >();
+  let minimumBlock = 0n;
   let incomplete: { item: PreparedAction; id: ResourceId } | undefined;
   list: for (const { item } of work) {
     for (const id of item.planned.dependencies) {
@@ -963,18 +982,9 @@ export async function checkExecutionDependencies(
         incomplete = { item, id };
         break list;
       }
-      if (!required.has(id)) required.set(id, { item, dependency });
-    }
-  }
-  // The checks of one call read at one block, share their identical reads and overlap.
-  const snapshot = required.size ? await openSnapshot(ctx) : undefined;
-  const results = await settleBounded(
-    [...required],
-    VERIFY_CONCURRENCY,
-    async ([id, { item, dependency }]) => {
-      const outcome = ctx.outcomes.get(id);
-      const evidence = ctx.journal
-        .forAction(ctx.plan.planHash, id)
+      if (required.has(id)) continue;
+      const records = ctx.journal.forAction(ctx.plan.planHash, id);
+      const evidence = records
         .filter(
           (
             record,
@@ -991,22 +1001,44 @@ export async function checkExecutionDependencies(
       // creation proof this plan journaled instead of replaying the creation.
       const creationProof =
         !outcome && evidence?.phase === 'verified' ? evidence.creationProof : undefined;
-      const verification = await verifyCurrent(
-        ctx,
+      const receipt = records
+        .filter(
+          (record): record is JournalRecord & import('./types.ts').ReceiptFields =>
+            record.phase === 'receipt' && lower(record.transactionHash) === lower(transactionHash),
+        )
+        .at(-1)?.receipt;
+      if (receipt && BigInt(receipt.blockNumber) > minimumBlock)
+        minimumBlock = BigInt(receipt.blockNumber);
+      required.set(id, {
+        item,
         dependency,
-        {
+        options: {
           ...(transactionHash ? { transactionHash } : {}),
           ...(creationProof ? { creationProof } : {}),
         },
-        snapshot,
-      );
+      });
+    }
+  }
+  // The checks of one call read at one block, share their identical reads and overlap.
+  const snapshot = required.size ? await openSnapshot(ctx, minimumBlock) : undefined;
+  const results = await settleBounded(
+    [...required],
+    VERIFY_CONCURRENCY,
+    async ([id, { item, dependency, options }]) => {
+      const verification = await verifyCurrent(ctx, dependency, options, snapshot);
       if (verification.status !== 'verified') {
         throw new ApplyError(
           'dependency',
           `${item.planned.id} needs verified dependency ${id}; it is now ${verification.status}.`,
           {
             actionId: item.planned.id,
-            evidence: { dependency: id, verification: summarizeVerification(verification) },
+            evidence: {
+              dependency: id,
+              blockNumber: String(snapshot!.number),
+              blockHash: snapshot!.hash,
+              minimumBlockNumber: String(minimumBlock),
+              verification: summarizeVerification(verification),
+            },
           },
         );
       }

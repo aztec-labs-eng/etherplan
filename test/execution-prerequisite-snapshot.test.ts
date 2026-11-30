@@ -24,9 +24,19 @@ const dependent = (id, dependencies) => ({
 function fixture({
   canonical = true,
   ids = ['contract:a', 'contract:b'],
+  receipts = [],
   check = async () => 'verified',
 } = {}) {
   const calls = [];
+  const records = receipts.flatMap(([actionId, block]) => [
+    {
+      phase: 'receipt',
+      actionId,
+      transactionHash: hash(block),
+      receipt: { blockNumber: String(block), blockHash: hash(block) },
+    },
+    { phase: 'verified', actionId, transactionHash: hash(block) },
+  ]);
   let latest = 9n;
   const client = {
     async getBlock(args) {
@@ -55,7 +65,7 @@ function fixture({
     stateSnapshot: null,
     prepared: new Map(ids.map((id) => [id, resource(id)])),
     outcomes: new Map(ids.map((id) => [id, { id, verification: { status: 'verified' } }])),
-    journal: { records: [], forAction: () => [] },
+    journal: { records, forAction: (_plan, id) => records.filter((r) => r.actionId === id) },
     deps: {
       async verifyResource(target, reader, options) {
         verified.push([target.id, options.blockNumber]);
@@ -63,7 +73,7 @@ function fixture({
         try {
           await reader.getCode({ address: target.address, blockNumber: options.blockNumber });
           await reader.getCode({ address: SHARED, blockNumber: options.blockNumber });
-          const status = await check(target.id);
+          const status = await check(target.id, options.blockNumber);
           return { status, reasons: status === 'verified' ? [] : ['changed'], missingProofs: [] };
         } finally {
           state.active--;
@@ -112,6 +122,45 @@ test('the prerequisite checks of one group read at one canonical block and share
   ]);
   assert.equal(reads('getCode', SHARED, 11n), 1);
   assert.equal(reads('getCode', SHARED, 10n), 1);
+});
+
+for (const requireCompleted of [true, false]) {
+  test(`dependency snapshots wait for all relevant receipts (completed=${requireCompleted})`, async () => {
+    const { ctx, work, verified, calls } = fixture({
+      receipts: [
+        ['contract:a', 11n],
+        ['contract:b', 12n],
+        ['contract:unused', 99n],
+      ],
+      check: async (_id, block) => (block >= 12n ? 'verified' : 'unverified'),
+    });
+    if (!requireCompleted) ctx.outcomes.clear();
+    await checkExecutionDependencies(ctx, work, requireCompleted);
+    assert.deepEqual(verified.toSorted(), [
+      ['contract:a', 12n],
+      ['contract:b', 12n],
+    ]);
+    assert.deepEqual(calls.at(-1), ['getBlock', 12n]);
+    assert.equal(calls.filter((c) => c[0] === 'getCode' && c[1] === SHARED).length, 1);
+  });
+}
+
+test('a fresh dependency mismatch fails once and reports its snapshot', async () => {
+  const { ctx, verified } = fixture({
+    receipts: [['contract:a', 10n]],
+    check: async () => 'unverified',
+  });
+  await assert.rejects(
+    checkExecutionDependencies(ctx, [dependent('contract:x', ['contract:a'])]),
+    (error) => {
+      assert.equal(error.retryable, false);
+      assert.equal(error.evidence.blockNumber, '10');
+      assert.equal(error.evidence.blockHash, hash(10n));
+      assert.equal(error.evidence.minimumBlockNumber, '10');
+      return true;
+    },
+  );
+  assert.deepEqual(verified, [['contract:a', 10n]]);
 });
 
 test('a prerequisite snapshot that is no longer canonical stops the group', async () => {

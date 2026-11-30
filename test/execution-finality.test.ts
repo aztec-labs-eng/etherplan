@@ -68,6 +68,52 @@ test('dependent waves advance on receipts while state and success require finali
   }
 });
 
+for (const recovers of [true, false]) {
+  test(`a dependency receipt floors latest before signing (recovers=${recovers})`, async () => {
+    const chain = await startAnvil();
+    try {
+      const input = await setup(chain);
+      let floor;
+      let staleReads = 0;
+      const client = Object.assign(Object.create(chain.client), {
+        async getBlock(request) {
+          if (floor && request?.blockTag === 'latest' && (!recovers || staleReads < 2)) {
+            staleReads++;
+            return chain.client.getBlock({ blockNumber: floor - 1n });
+          }
+          return chain.client.getBlock(request);
+        },
+      });
+      const hooks = {
+        afterRecord(record) {
+          if (record.phase === 'verified' && record.actionId === 'contract:alpha')
+            floor = BigInt(record.blockNumber);
+        },
+      };
+      const pending = applyPlan({ ...input, client, hooks, receiptTimeoutMs: 100 });
+      if (recovers) assert.equal((await pending).status, 'applied');
+      else {
+        await assert.rejects(pending, (error) => {
+          assert.equal(error.code, 'dependency');
+          assert.equal(error.retryable, true);
+          assert.equal(error.evidence.blockNumber, String(floor - 1n));
+          assert.equal(error.evidence.minimumBlockNumber, String(floor));
+          return true;
+        });
+        assert.deepEqual(await signedActions(input.journalFile), ['contract:alpha']);
+        assert.equal((await applyPlan(input)).status, 'applied');
+      }
+      assert.ok(staleReads > 0);
+      assert.deepEqual(await signedActions(input.journalFile), [
+        'contract:alpha',
+        'contract:gamma',
+      ]);
+    } finally {
+      await chain.stop();
+    }
+  });
+}
+
 for (const phase of ['receipt', 'verified']) {
   test(`an orphaned receipt at ${phase} stops before its dependent is signed`, async () => {
     const chain = await startAnvil();
