@@ -2,7 +2,7 @@
 
 Part of [Project files](index.md).
 
-A project has at least one contract, external or call. Each `resource` block has a type and a name; names become IDs such as `contract:registry` or `call:setOwner`.
+A project declares contracts, externals and calls. An intentionally empty root with chain configuration can retire its previously recorded resources. Each `resource` block has a type and a name; names become IDs such as `contract:registry` or `call:setOwner`.
 
 | Type       | Required fields                                                                                                  | Purpose                                                                                                                  |
 | ---------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |

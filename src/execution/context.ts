@@ -1,8 +1,14 @@
 import { isUserAddress } from '../address.ts';
+import { zeroAddress } from 'viem';
 import { validateState } from '../state/index.ts';
 import { loadDependencies } from './dependencies.ts';
 import { acquireLocalApplyLocks } from './lock.ts';
-import { acquireLeases, deploymentScope, openStoredJournal } from './backends.ts';
+import {
+  acquireLeases,
+  deploymentScope,
+  openStoredJournal,
+  readStoredJournal,
+} from './backends.ts';
 import { openJournal } from './journal.ts';
 import { ApplyError } from './errors.ts';
 import { safeExternalError } from './rpc-error.ts';
@@ -300,12 +306,28 @@ export async function openApplyContext({
     fence: null,
     assertHeld: null,
   };
-  const lanes = lanesFrom(
-    signerProvider
-      ? await signersFromProvider(signerProvider, signerRoles, plan, signerControl)
-      : signers,
-    parallel,
-  );
+  const stateOnly =
+    plan?.formatVersion === 3 &&
+    !plan.resources.some(({ action }) => ['deploy', 'call'].includes(action));
+  const lanes: SignerLanes = stateOnly
+    ? { pool: [], owner: null, named: {}, byAddress: new Map() }
+    : lanesFrom(
+        signerProvider
+          ? await signersFromProvider(signerProvider, signerRoles, plan, signerControl)
+          : signers,
+        parallel,
+      );
+  const lockAddresses =
+    backend && stateOnly
+      ? [
+          ...new Set(
+            (await readStoredJournal(backend.journalStore, backend.scope)).flatMap((record) =>
+              'signer' in record && record.signer ? [record.signer.toLowerCase() as Address] : [],
+            ),
+          ),
+        ]
+      : ([...lanes.byAddress.keys()] as Address[]);
+  if (backend && lockAddresses.length === 0) lockAddresses.push(zeroAddress);
   const deps = loadDependencies(config.dependencies);
   const lockStarted = Date.now();
   const emitLeaseEvent = (event: ReportEvent) =>
@@ -323,7 +345,7 @@ export async function openApplyContext({
     ? await acquireLeases({
         lockProvider: backend.lockProvider,
         scope: backend.scope,
-        addresses: [...lanes.byAddress.keys()] as Address[],
+        addresses: lockAddresses,
         planHash: plan.planHash,
         principal,
         ttlMs,
@@ -371,6 +393,20 @@ export async function openApplyContext({
           planHash: plan.planHash,
         })
       : await openJournal(journalFile!, { writerLock: localLocks!.journalLock });
+    if (
+      backend &&
+      stateOnly &&
+      journal.records.some(
+        (record) =>
+          'signer' in record &&
+          record.signer &&
+          !lockAddresses.includes(record.signer.toLowerCase() as Address),
+      )
+    )
+      throw new ApplyError(
+        'plan-mismatch',
+        'Journal signers changed while acquiring retirement leases. Retry this plan.',
+      );
     const readState: ApplyContext['readState'] = backend
       ? async () => {
           const found = await backend.stateStore.read(backend.scope);

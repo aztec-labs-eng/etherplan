@@ -34,8 +34,15 @@ export async function schedule(context: ChainCommandContext): Promise<void> {
     });
     return;
   }
+  const retirements = plan.formatVersion === 3 ? { retirements: plan.retirements } : {};
   const pinned = plan.pipeline ?? plan.signers;
-  const deployers = options.deployers?.split(',') ?? pinned?.deployers;
+  const deployers =
+    options.deployers?.split(',') ??
+    pinned?.deployers ??
+    (plan.formatVersion === 3 &&
+    !plan.resources.some(({ action }) => ['deploy', 'call'].includes(action))
+      ? []
+      : undefined);
   if (!deployers) throw new Error('schedule needs --deployers <address,address>.');
   const named = options['named-signers']
     ? namedSigners(options['named-signers'])
@@ -87,6 +94,7 @@ export async function schedule(context: ChainCommandContext): Promise<void> {
     snapshot: 'plan-observed',
     deployers: funding,
     ...schedule,
+    ...retirements,
     waves,
   });
 }

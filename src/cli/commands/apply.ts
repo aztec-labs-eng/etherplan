@@ -65,11 +65,14 @@ export async function apply(context: ChainCommandContext): Promise<void> {
   };
   if (!options.plan && options.pipeline)
     throw new Error('A pipeline apply needs an explicit saved plan with --plan.');
-  if (options.backend && !options['signer-module'])
-    throw new Error('AWS apply needs --signer-module file.mjs.');
-  const signerSource: SignerSource = options['signer-module']
-    ? await signerFromModule(options['signer-module'])
-    : { signers: signersFromEnvironment() };
+  const loadSigners = async (): Promise<SignerSource> => {
+    if (options.backend && !options['signer-module'])
+      throw new Error('AWS apply needs --signer-module file.mjs.');
+    return options['signer-module']
+      ? signerFromModule(options['signer-module'])
+      : { signers: signersFromEnvironment() };
+  };
+  let signerSource: SignerSource | undefined;
   let plan: Plan;
   let planningBackend: Backend | undefined;
   if (options.plan) {
@@ -87,19 +90,21 @@ export async function apply(context: ChainCommandContext): Promise<void> {
       const stored = (await planningBackend.stateStore.read(planningBackend.scope))?.value;
       state = stored == null ? null : validateState(stored);
     } else state = await readState(stateFile);
-    if (!options['max-spend-wei']) throw new Error('Fresh apply needs --max-spend-wei <amount>.');
-    const addresses = signerSource.signerProvider
-      ? await addressesFromModule(signerSource as SignerModuleSource, specNeedsOwner(spec))
-      : {
-          deployers: signerSource.signers.deployer.map((account) => account.address),
-          owner: signerSource.signers.owner?.address ?? null,
-          named: Object.fromEntries(
-            Object.entries(signerSource.signers.named ?? {}).map(([role, account]) => [
-              role,
-              account.address,
-            ]),
-          ),
-        };
+    if (options['max-spend-wei'] || options['signer-module']) signerSource = await loadSigners();
+    const addresses = !signerSource
+      ? null
+      : signerSource.signerProvider
+        ? await addressesFromModule(signerSource as SignerModuleSource, specNeedsOwner(spec))
+        : {
+            deployers: signerSource.signers.deployer.map((account) => account.address),
+            owner: signerSource.signers.owner?.address ?? null,
+            named: Object.fromEntries(
+              Object.entries(signerSource.signers.named ?? {}).map(([role, account]) => [
+                role,
+                account.address,
+              ]),
+            ),
+          };
     const journalRecords = await planningJournal(stateFile, options, planningBackend);
     plan = await createPlan({
       spec,
@@ -107,12 +112,18 @@ export async function apply(context: ChainCommandContext): Promise<void> {
       client,
       state,
       journalRecords,
-      signers: { ...addresses, parallel: options.parallel ?? false },
-      maxSpendWei: options['max-spend-wei'],
+      signers: addresses ? { ...addresses, parallel: options.parallel ?? false } : null,
+      maxSpendWei: options['max-spend-wei'] ?? null,
       [RETRY_INCONCLUSIVE_READS]: {
         timeoutMs: transactionOptions.verificationTimeoutMs ?? DEFAULT_VERIFICATION_TIMEOUT_MS,
       },
     } as Parameters<typeof createPlan>[0]);
+    if (
+      (plan.formatVersion !== 3 ||
+        plan.resources.some(({ action }) => ['deploy', 'call'].includes(action))) &&
+      !options['max-spend-wei']
+    )
+      throw new Error('Fresh apply needs --max-spend-wei <amount>.');
     await approvePlan(plan, path.basename(path.dirname(context.specFile)), context.workspace);
     if (planningBackend?.planStore) {
       await planningBackend.planStore.put(planningBackend.scope, plan);
@@ -122,6 +133,11 @@ export async function apply(context: ChainCommandContext): Promise<void> {
       process.stderr.write(`Approved plan saved for recovery: ${recoveryPlanFile}\n`);
     }
   }
+  if (
+    plan.formatVersion !== 3 ||
+    plan.resources.some(({ action }) => ['deploy', 'call'].includes(action))
+  )
+    signerSource ??= await loadSigners();
   const progress = options.quiet
     ? null
     : createApplyProgress(plan, options.json ? process.stderr : process.stdout);
@@ -132,7 +148,7 @@ export async function apply(context: ChainCommandContext): Promise<void> {
       spec,
       artifacts,
       client,
-      ...signerSource,
+      ...(signerSource ?? {}),
       parallel: options.parallel ?? false,
       pipeline: options.pipeline ?? false,
       replacementFees,

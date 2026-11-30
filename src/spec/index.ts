@@ -375,11 +375,6 @@ export function parseSpec(raw: unknown): ParsedSpec {
   assert(isObject(spec.values), 'Spec values must be an object.');
   assert(isObject(spec.externals), 'Spec externals must be an object.');
   assert(Array.isArray(spec.calls), 'Spec calls must be an array.');
-  assert(
-    spec.contracts.length + spec.calls.length + Object.keys(spec.externals).length > 0 ||
-      (isObject(spec.modules) && spec.modules.version === 2),
-    'Spec needs at least one resource.',
-  );
 
   for (const name of Object.keys(spec.values)) assertId(name, `Value name ${name}`);
   for (const [name, external] of Object.entries(spec.externals)) {

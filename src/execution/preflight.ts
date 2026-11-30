@@ -2,6 +2,8 @@ import { concatHex, keccak256 } from 'viem';
 import { canonicalJson, hashJson, jsonSafe } from '../identity.ts';
 import { encodeMethod } from '../validation/index.ts';
 import { ApplyError } from './errors.ts';
+import { planRetirements } from '../planning/index.ts';
+import { validateState } from '../state/index.ts';
 import {
   DEFAULT_FACTORY,
   dependencyGraphs,
@@ -255,8 +257,13 @@ export async function checkPlanIdentity({
   client,
   deps,
 }: PlanIdentityInput): Promise<Map<ResourceId, PreparedAction>> {
-  if (!plan || ![1, 2].includes(plan.formatVersion) || !Array.isArray(plan.resources))
-    throw new ApplyError('plan-format', 'Plan must have formatVersion 1 or 2 and resources[].');
+  if (!plan || ![1, 2, 3].includes(plan.formatVersion) || !Array.isArray(plan.resources))
+    throw new ApplyError('plan-format', 'Plan must have formatVersion 1, 2 or 3 and resources[].');
+  if (
+    plan.formatVersion !== 3 &&
+    ('retirements' in plan || 'stateSnapshot' in plan || 'mode' in plan)
+  )
+    throw new ApplyError('plan-format', 'Only format 3 plans may contain retirements.');
   const { planHash, ...fields } = plan;
   if (typeof planHash !== 'string' || hashJson(fields) !== planHash)
     throw new ApplyError(
@@ -274,7 +281,7 @@ export async function checkPlanIdentity({
     throw new ApplyError('stale-spec', 'The spec changed after the plan was created.', {
       evidence: { expected: plan.specHash, actual: specHash },
     });
-  if (plan.formatVersion !== (usesDependencyPlan(parsed) ? 2 : 1))
+  if (plan.formatVersion !== 3 && plan.formatVersion !== (usesDependencyPlan(parsed) ? 2 : 1))
     throw new ApplyError(
       'stale-spec',
       'The plan format does not match the specification dependency mode.',
@@ -304,7 +311,7 @@ export async function checkPlanIdentity({
 
   const ordered = deps.graph(parsed);
   if (
-    plan.formatVersion === 2 &&
+    plan.formatVersion !== 1 &&
     (!same(plan.graphs, dependencyGraphs(ordered)) ||
       plan.dependencyMode !== dependencyMode(parsed) ||
       !same(plan.executionAssumptions, parsed.executionAssumptions ?? []) ||
@@ -318,11 +325,26 @@ export async function checkPlanIdentity({
   const { resources } = await deps.prepareResources(parsed, ordered, artifacts);
   const freshIds = resources.map((resource) => resource.id);
   const plannedIds = plan.resources.map((resource) => resource.id);
+  if (plan.formatVersion === 3) {
+    const snapshot = validateState(plan.stateSnapshot);
+    if (
+      plan.mode !== 'normal' ||
+      hashJson(snapshot) !== plan.stateHash ||
+      !same(snapshot.chain, plan.chain) ||
+      !Array.isArray(plan.retirements) ||
+      plan.retirements.length === 0 ||
+      !same(plan.retirements, planRetirements(snapshot, new Set(freshIds)))
+    )
+      throw new ApplyError(
+        'plan-format',
+        'Retirements differ from the pinned state and current root.',
+      );
+  }
   if (!same(freshIds, plannedIds))
     throw new ApplyError('stale-resource', 'The resource set or its order differs from the plan.', {
       evidence: { expected: plannedIds, actual: freshIds },
     });
-  if (plan.formatVersion === 2 && !same(plan.executionWaves, executionWaves(plan.resources))) {
+  if (plan.formatVersion !== 1 && !same(plan.executionWaves, executionWaves(plan.resources))) {
     throw new ApplyError(
       'stale-resource',
       'The saved execution waves differ from the plan resources.',
