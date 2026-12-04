@@ -32,7 +32,7 @@ resource "contract" "counter" {
 
 Change `chain_id` and `artifact` to match your chain and build output. Artifact paths are relative to `main.ethp`. `mixer` gives derived CREATE2 salts a stable project name. If your constructor takes arguments, put them in `args`.
 
-From that directory, check the project without a chain connection:
+From that directory, check the project and its compiled artifacts without an RPC URL or signer keys:
 
 ```sh
 npx etherplan validate
