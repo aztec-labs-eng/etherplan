@@ -1,6 +1,6 @@
 {
   "name": "etherplan",
-  "version": "0.4.0-beta.1",
+  "version": "0.4.0-beta.2",
   "description": "Plan, apply, and verify desired EVM contract state",
   "license": "MIT",
   "type": "module",
