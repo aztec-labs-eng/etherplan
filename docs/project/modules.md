@@ -101,6 +101,8 @@ output "ready" {
 
 The creator call must have a separate checked address equal to `child.address` and `before_absent = true`. A reference to this resource carries a live verification dependency, including an exported address without an explicit `after`. The root verifies the creator's postcondition and the child's artifact, runtime pin and checks before consumers sign. The verification step sends no transaction. It does not claim a general event-based creation proof. Supply a predictable address before planning.
 
+When the creator call moves to a new target, for example a new factory at a new address, the predicted child address moves with it. If the child's state record names another address and the creator call's record names another target, `plan` replaces the child and its report prints the old and new target under the address it replaces; `observation.stateComparison.creatorChange` names both. A moved child address under an unchanged creator target stays a `conflict`.
+
 Logical IDs use a length-prefixed module call path. The compiler rejects collisions with root resource names. Source paths do not enter logical IDs. Physical salts still come from the supplied mixer, label and generation. Calling one source twice requires distinct deployment inputs where the instances own distinct contracts. Module paths do not change salts automatically.
 
 The ordinary `compile`, `plan`, `apply` and `verify` commands operate on the complete root. Saved plans pin the compiled inputs, outputs, source map and readiness. A changed compiled child invalidates a saved plan before signing. A new root plan checks declared consumers of changed outputs. It cannot prove compatibility that the declarations do not express.
