@@ -40,6 +40,7 @@ import type {
 import type {
   ArtifactDrift,
   CreatePlanInput,
+  CreatorChange,
   DeployableContract,
   Plan,
   PlanAction,
@@ -252,14 +253,34 @@ function saltChange(
   return { previousSalt, salt, previousDerivation: previous, derivation: current, reason };
 }
 
+// A call-created contract has no salt or initcode of its own: its creating call decides its address. A creating call
+// whose recorded target differs from its current target explains a moved address, as a changed salt does.
+function creatorChange(
+  resource: PreparedContract,
+  state: StateFile | null,
+  creator: PreparedResource | undefined,
+): CreatorChange | undefined {
+  if (!resource.createdBy || creator?.kind !== 'call') return undefined;
+  const record = state?.resources[resource.createdBy];
+  if (!record || lower(record.address) === lower(creator.address)) return undefined;
+  return {
+    callId: resource.createdBy,
+    previousTarget: record.address,
+    target: creator.address,
+    reason: `The creating call ${resource.createdBy} moved from ${record.address} to ${creator.address}.`,
+  };
+}
+
 // Deployment identity is the address, initcode, constructor inputs, and generation; the artifact hash is provenance.
-// A changed address is a replacement when the deployment identity or the salt changed with it; any other one-sided
-// change is a conflict. An artifact-only change is drift. A raised generation moves the derived salt, so it replaces an
-// unchanged contract on purpose; a lowered one is a conflict, because its earlier address may already hold code.
+// A changed address is a replacement when the deployment identity, the salt, or a call-created contract's creating
+// call target changed with it; any other one-sided change is a conflict. An artifact-only change is drift. A raised
+// generation moves the derived salt, so it replaces an unchanged contract on purpose; a lowered one is a conflict,
+// because its earlier address may already hold code.
 function compareState(
   resource: PreparedResource,
   state: StateFile | null,
   verification: VerificationResult,
+  creator: PreparedResource | undefined,
 ): StateComparison | null {
   if (resource.kind !== 'contract') return null;
   const record = state?.resources[resource.id];
@@ -273,10 +294,13 @@ function compareState(
     previousGeneration === generation;
   const artifactMatches = lower(record.artifactHash) === lower(resource.artifactHash);
   const change = saltChange(resource, record);
-  // An adopted contract has no salt, so its changed address stays a conflict.
+  // An adopted contract has no salt, so its changed address stays a conflict unless a moved creating call explains it.
   const resalted = Boolean(change?.previousSalt && change.salt);
+  const moved = creatorChange(resource, state, creator);
   const replacement =
-    !addressMatches && (!identityMatches || resalted) && generation >= previousGeneration;
+    !addressMatches &&
+    (!identityMatches || resalted || moved !== undefined) &&
+    generation >= previousGeneration;
   const comparison: StateComparison = {
     previousAddress: record.address,
     previousIdentity: {
@@ -300,6 +324,7 @@ function compareState(
     comparison.conflict = !comparison.artifactDrift.accepted;
   }
   if (change) comparison.saltChange = change;
+  if (moved) comparison.creatorChange = moved;
   return comparison;
 }
 
@@ -464,7 +489,11 @@ export async function createPlan({
     const verification = retry
       ? await verifyRetrying(resource, client, options, Date.now() + retry.timeoutMs)
       : await verifyResource(resource, client, options);
-    const stateComparison = compareState(resource, state, verification);
+    const creator =
+      resource.kind === 'contract' && resource.createdBy
+        ? resourceById.get(resource.createdBy)
+        : undefined;
+    const stateComparison = compareState(resource, state, verification, creator);
     const observation: PlanObservation = stateComparison
       ? { ...verification, stateComparison }
       : verification;

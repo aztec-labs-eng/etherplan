@@ -177,7 +177,19 @@ export interface SaltChange {
   reason: string;
 }
 
-/** How a contract compares with its state record. A changed address is a replacement when the identity or the salt changed with it. */
+/** Why a call-created contract's address moved: its creating call now targets another address. */
+export interface CreatorChange {
+  callId: CallId;
+  /** The creating call's target in its state record. */
+  previousTarget: Address;
+  target: Address;
+  reason: string;
+}
+
+/**
+ * How a contract compares with its state record. A changed address is a replacement when the identity, the salt, or a
+ * call-created contract's creating call target changed with it.
+ */
 export interface StateComparison {
   previousAddress: Address;
   previousIdentity: {
@@ -196,6 +208,8 @@ export interface StateComparison {
   artifactDrift?: ArtifactDrift;
   /** Present when the salt differs from the record. */
   saltChange?: SaltChange;
+  /** Present when a call-created contract's creating call targets another address than its record. */
+  creatorChange?: CreatorChange;
 }
 
 /** The verification result plus what the planner learned from state and dependencies. */

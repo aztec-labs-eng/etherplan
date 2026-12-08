@@ -141,6 +141,7 @@ export function formatPlanReport(plan: Plan, project: string, workspace: string)
     if (comparison?.replacement) {
       lines.push(`    Replaces ${comparison.previousAddress}.`);
       if (comparison.saltChange) lines.push(`    ${comparison.saltChange.reason}`);
+      if (comparison.creatorChange) lines.push(`    ${comparison.creatorChange.reason}`);
     }
     if (resource.action === 'conflict' || resource.action === 'unverified') {
       const reasons = new Set([
