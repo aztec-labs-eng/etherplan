@@ -1,7 +1,8 @@
 import { canonicalJson, jsonSafe } from './identity.ts';
 import { pinnedJournalCommitment, samePinnedCommitments } from './verification/pinned-runtime.ts';
 import type { PreparedContract } from './planning/types.ts';
-import type { ChainIdentity } from './types.ts';
+import type { StateResource } from './state/types.ts';
+import type { Address, ChainIdentity, Hash } from './types.ts';
 import type { JournalRecord, StoredJournalRecord } from './execution/types.ts';
 import type { CreationProof } from './verification/types.ts';
 
@@ -9,6 +10,27 @@ export type RecoveryRecord = JournalRecord | StoredJournalRecord;
 
 const same = (left: string | null | undefined, right: string | null | undefined): boolean =>
   left?.toLowerCase() === right?.toLowerCase();
+
+/**
+ * The creation evidence that a saved record holds for the contract at `address`. A record at another address describes
+ * the contract that a replacement or an adoption moved away from, so its evidence proves nothing here. Only a deployment
+ * record's last transaction is its creation: a contract adopted by address has no initcode, and any transactions in its
+ * record belong to the resource's earlier identity.
+ */
+export function savedCreation(
+  record: StateResource | undefined,
+  address: Address,
+): { creationProof?: CreationProof; transactionHash?: Hash } {
+  if (!record || !same(record.address, address)) return {};
+  const transactionHash =
+    record.creationProof?.transactionHash ??
+    record.provenance?.creationTransactionHash ??
+    (record.initcodeHash ? record.transactions.at(-1) : undefined);
+  return {
+    ...(record.creationProof ? { creationProof: record.creationProof } : {}),
+    ...(transactionHash ? { transactionHash } : {}),
+  };
+}
 
 /** A previous apply's verified deployment must have its own signed transaction and successful receipt. */
 export function recoveryProof(
