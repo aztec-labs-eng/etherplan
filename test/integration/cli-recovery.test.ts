@@ -6,12 +6,12 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { readJournal, workspace } from '../harness.ts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const [ownerKey] = TEST_KEYS;
+const owner = accounts[0].address.toLowerCase();
 
 function runSync(arguments_, rpcUrl, signed = false) {
   return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {

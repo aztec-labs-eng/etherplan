@@ -6,11 +6,10 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hashJson } from '../../src/identity.ts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-const primary = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
-const secondary = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const [primary, secondary] = accounts.map((account) => account.address);
 let anvil;
 let rpcUrl;
 

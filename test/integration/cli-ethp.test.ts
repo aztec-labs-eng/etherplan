@@ -8,11 +8,11 @@ import { labProject } from '../ethp-fixtures.ts';
 import { parseSpec } from '../../src/spec/index.ts';
 import { deriveSalt } from '../../src/spec/salt.ts';
 import { findResource } from '../harness.ts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const [ownerKey] = TEST_KEYS;
+const owner = accounts[0].address;
 const maxSpend = '100000000000000000000';
 let anvil;
 let directory;

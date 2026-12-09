@@ -5,10 +5,10 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil, TEST_KEYS } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const owner = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const owner = accounts[0].address;
 const maxSpend = '100000000000000000000';
 const kept = 'contract:module1_4_kept_item';
 const moved = 'contract:module1_5_moved_item';

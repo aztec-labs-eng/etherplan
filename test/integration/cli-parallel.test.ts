@@ -6,14 +6,12 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/parallel-lab.json');
-const primaryKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const secondaryKey = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const primary = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
-const secondary = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
+const [primaryKey, secondaryKey] = TEST_KEYS;
+const [primary, secondary] = accounts.map((account) => account.address.toLowerCase());
 
 function runCli(arguments_, rpcUrl, signed = false) {
   return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {

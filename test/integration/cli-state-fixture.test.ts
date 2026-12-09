@@ -6,13 +6,12 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = privateKeyToAccount(ownerKey);
+const [ownerKey] = TEST_KEYS;
+const [owner] = accounts;
 const beneficiary = '0x0000000000000000000000000000000000000001';
 const wrongBeneficiary = '0x0000000000000000000000000000000000000002';
 const desiredBinding = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';

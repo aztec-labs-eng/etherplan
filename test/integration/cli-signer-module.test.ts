@@ -5,19 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const project = fileURLToPath(new URL('../..', import.meta.url));
 const spec = path.join(project, 'test/fixtures/parallel-lab.json');
 const moduleFile = path.join(project, 'test/fixtures/multi-signer-module.ts');
-const keys = [
-  '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80',
-  '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d',
-];
-const addresses = [
-  '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
-  '0x70997970c51812dc3a010c7d01b50e0d17dc79c8',
-];
+const keys = TEST_KEYS.slice(0, 2);
+const addresses = accounts.slice(0, 2).map((account) => account.address.toLowerCase());
 
 test('CLI plans and applies parallel deployers through a signer module with local recovery', async () => {
   const anvil = await startAnvil();

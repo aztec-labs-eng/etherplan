@@ -12,7 +12,6 @@ import {
   http,
   keccak256,
 } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
 import { normalizeArtifact } from '../src/artifacts.ts';
 import {
   abiArguments,
@@ -21,7 +20,7 @@ import {
   verifyCreation,
   verifyResource,
 } from '../src/verification/index.ts';
-import { ANVIL, startAnvil } from './execution/chain.ts';
+import { accounts, ANVIL, startAnvil } from './execution/chain.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(
@@ -35,7 +34,6 @@ const artifacts = Object.fromEntries(
 );
 const available = spawnSync(ANVIL, ['--version'], { stdio: 'ignore' }).status === 0;
 const skip = available ? false : `${ANVIL} is not installed`;
-const DEV_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
 const factory = {
   address: '0x4e59b44847b379578588920cA78FbF26c0B4956C',
   codeHash: '0x2fa86add0aed31f33a762c9d88e807c475bd51d0f52bd0955754b2608f7e4989',
@@ -96,10 +94,7 @@ before(async () => {
   if (!available) return;
   anvil = await startAnvil();
   client = anvil.client;
-  wallet = createWalletClient({
-    account: privateKeyToAccount(DEV_KEY),
-    transport: http(anvil.url),
-  });
+  wallet = createWalletClient({ account: accounts[0], transport: http(anvil.url) });
 });
 
 after(async () => anvil?.stop());

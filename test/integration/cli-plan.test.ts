@@ -6,15 +6,11 @@ import { spawnSync } from '../project-cli.mjs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { keccak256, toHex } from 'viem';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-const planArgs = [
-  '--deployers',
-  '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
-  '--max-spend-wei',
-  '100000000000000000000',
-];
+const deployer = accounts[0].address.toLowerCase();
+const planArgs = ['--deployers', deployer, '--max-spend-wei', '100000000000000000000'];
 let anvil;
 let rpcUrl;
 let rpc;
@@ -53,10 +49,7 @@ after(async () => {
 
 test('plan is read-only, complete, and deterministic at one observation block', async () => {
   const blockBefore = await rpc('eth_blockNumber');
-  const nonceBefore = await rpc('eth_getTransactionCount', [
-    '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
-    'latest',
-  ]);
+  const nonceBefore = await rpc('eth_getTransactionCount', [deployer, 'latest']);
   const first = runCli(
     'plan',
     '--json',
@@ -72,10 +65,7 @@ test('plan is read-only, complete, and deterministic at one observation block', 
     ...planArgs,
   );
   const blockAfter = await rpc('eth_blockNumber');
-  const nonceAfter = await rpc('eth_getTransactionCount', [
-    '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266',
-    'latest',
-  ]);
+  const nonceAfter = await rpc('eth_getTransactionCount', [deployer, 'latest']);
 
   assert.equal(first.status, 0, first.stderr);
   assert.equal(first.stderr, '');

@@ -6,17 +6,14 @@ import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
 import { findResource, readJournal, workspace } from '../harness.ts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const sourceSpecFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const deployerKey = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const owner = privateKeyToAccount(ownerKey);
-const deployer = privateKeyToAccount(deployerKey);
+const [ownerKey, deployerKey] = TEST_KEYS;
+const [owner, deployer] = accounts;
 const planArgs = [
   '--deployers',
   deployer.address,

@@ -4,17 +4,16 @@ import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { privateKeyToAccount } from 'viem/accounts';
 import { hashJson } from '../../src/identity.ts';
 import { loadSpec } from '../../src/input/project.ts';
 import { workspace } from '../harness.ts';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const fixtureFile = path.join(root, 'test/fixtures/state-fixture.json');
 const artifactFile = path.join(root, 'test/fixtures/StateFixture.json');
-const key = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const signer = privateKeyToAccount(key).address;
+const [key] = TEST_KEYS;
+const signer = accounts[0].address;
 const planArgs = [
   '--deployers',
   signer,

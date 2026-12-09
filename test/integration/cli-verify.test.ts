@@ -2,11 +2,11 @@ import assert from 'node:assert/strict';
 import { spawnSync } from '../project-cli.mjs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil } from '../execution/chain.ts';
+import { accounts, startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const predictedAddress = '0x9b4d20e8136d023abd3f1e51ffb5f33002b30500';
-const signer = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const signer = accounts[0].address.toLowerCase();
 let anvil;
 
 function runVerify() {
