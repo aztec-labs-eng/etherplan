@@ -12,7 +12,7 @@ import type { ReceiptRetryOptions } from './transactions.ts';
 import { ApplyError } from './errors.ts';
 import { isRpcError } from './rpc-error.ts';
 import { isRejected, pause, settleBounded } from './shared.ts';
-import { recoveryProof, sameRecoveryProof } from '../recovery.ts';
+import { recoveryProof, sameRecoveryProof, savedCreation } from '../recovery.ts';
 import { STATEFUL_CONSTRUCTOR_LIMITATION_URL } from '../verification/limitations.ts';
 import { assertPinnedAbsent, pinnedJournalCommitment } from '../verification/pinned-runtime.ts';
 import { append, fail, report, summarizeVerification } from './report.ts';
@@ -62,16 +62,14 @@ export async function verify(
 ): Promise<VerificationResult> {
   const id = item.planned.id;
   const outcome = ctx.outcomes.get(id);
+  const recorded = savedCreation(ctx.stateSnapshot?.resources?.[id], item.resource.address);
   let saved =
     options.creationProof ??
     (outcome && 'verification' in outcome ? outcome.verification.creationProof : undefined) ??
-    ctx.stateSnapshot?.resources?.[id]?.creationProof ??
+    recorded.creationProof ??
     (item.planned.action === 'reuse' ? item.planned.observation.creationProof : undefined);
   const transactionHash =
-    options.transactionHash ??
-    saved?.transactionHash ??
-    ctx.stateSnapshot?.resources?.[id]?.provenance?.creationTransactionHash ??
-    ctx.stateSnapshot?.resources?.[id]?.transactions?.at(-1);
+    options.transactionHash ?? saved?.transactionHash ?? recorded.transactionHash;
   if (saved && options.creationProof === undefined && transactionHash) {
     const currentReceipt = ctx.journal
       .forAction(ctx.plan.planHash, id)

@@ -18,7 +18,7 @@ import {
   verifyResource,
   verifyResourceTracked,
 } from '../verification/index.ts';
-import { recoveryProof } from '../recovery.ts';
+import { recoveryProof, savedCreation } from '../recovery.ts';
 import { validateState } from '../state/index.ts';
 import { assertPinnedAbsent } from '../verification/pinned-runtime.ts';
 import type { Block } from 'viem';
@@ -471,18 +471,15 @@ export async function createPlan({
   for (const resource of resources) {
     const options: VerifyOptions = { blockNumber: observed.number };
     const saved = state?.resources[resource.id];
+    const evidence = savedCreation(saved, resource.address);
     const recovered =
       resource.kind === 'contract' && !saved
         ? recoveryProof(journalRecords, resource, chain)
         : null;
-    const transactionHash =
-      saved?.creationProof?.transactionHash ??
-      saved?.provenance?.creationTransactionHash ??
-      saved?.transactions?.at(-1) ??
-      recovered?.transactionHash;
+    const transactionHash = evidence.transactionHash ?? recovered?.transactionHash;
     if (transactionHash) options.transactionHash = transactionHash;
-    if (saved?.creationProof || recovered)
-      options.creationProof = saved?.creationProof ?? recovered!;
+    const creationProof = evidence.creationProof ?? recovered;
+    if (creationProof) options.creationProof = creationProof;
     options.chain = chain;
     options.journalRecords = journalRecords;
     onResourceCheck?.(resource.id);

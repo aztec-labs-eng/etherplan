@@ -19,6 +19,6 @@ resource "contract" "factory" {
 
 The generation is part of the contract's deployment identity. Raising it moves the address and changes the identity together, so `plan` replaces the contract even when its code and constructor inputs are unchanged, and dependents that take its address redeploy or repoint as for any replacement. Use it to deploy a fresh instance of a contract whose state cannot be repaired, such as one with write-once settings. A rotated mixer, a new label, or a new explicit salt at the same generation also replaces the contract, and the plan report prints the `saltChange` reason under the address that it replaces. A lowered generation is a `conflict`, because an earlier address may already hold code. `observation.stateComparison.saltChange` names the old and new generation, and a state record without a generation counts as generation 0.
 
-A replacement overwrites the contract's state record. Returning to an earlier salt therefore finds code at the earlier address without a saved creation proof, and `plan` reports the contract as `unverified`.
+A replacement overwrites the contract's state record. Returning to an earlier salt therefore finds code at the earlier address without a saved creation proof, and `plan` reports the contract as `unverified`. To keep the earlier contract instead, adopt it by `address` with a `code_hash`. `plan` verifies it by its code and checks, as any adopted contract, and reports it as replacing the later address.
 
 [Previous: Variables](variables.md) · [Next: Syntax and resources](syntax-and-resources.md)
