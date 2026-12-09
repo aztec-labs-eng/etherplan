@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, readFile, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -22,18 +21,16 @@ import {
   startAnvil,
   TEST_KEYS,
 } from './execution/chain.ts';
+import {
+  applyDefaults,
+  findResource,
+  planDefaults,
+  workspace as harnessWorkspace,
+} from './harness.ts';
 
 const CHILD = fileURLToPath(new URL('./execution/apply-child.ts', import.meta.url));
 
-async function workspace() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-apply-'));
-  return {
-    dir,
-    stateFile: path.join(dir, 'state.json'),
-    journalFile: path.join(dir, 'journal.jsonl'),
-    planFile: path.join(dir, 'plan.json'),
-  };
-}
+const workspace = () => harnessWorkspace('etherplan-apply-');
 
 function rehash(plan) {
   const { planHash, ...fields } = plan;
@@ -91,14 +88,10 @@ describe('apply on a private automining chain', () => {
   };
   const apply = ({ plan, spec, artifacts }, ws, extra = {}) =>
     applyPlan({
+      ...applyDefaults(chain.client, ws, { owner: true }),
       plan,
       spec,
       artifacts,
-      client: chain.client,
-      signers: { deployer: [deployerA], owner },
-      stateFile: ws.stateFile,
-      journalFile: ws.journalFile,
-      pollIntervalMs: 20,
       ...extra,
     });
 
@@ -205,12 +198,7 @@ describe('apply on a private automining chain', () => {
     input.spec.contracts = input.spec.contracts.slice(0, 1);
     input.artifacts = new Map([['alpha', input.artifacts.get('alpha')!]]);
     const ws = await workspace();
-    const initial = await createPlan({
-      ...input,
-      client: chain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
+    const initial = await createPlan({ ...planDefaults(chain.client), ...input });
     await apply({ ...input, plan: initial }, ws);
     const state = JSON.parse(await readFile(ws.stateFile, 'utf8'));
     const plan = await createPlan({
@@ -263,16 +251,11 @@ describe('apply on a private automining chain', () => {
     older.artifacts = new Map([['alpha', older.artifacts.get('alpha')]]);
     const newer = structuredClone(older.spec);
     newer.contracts[0].salt = `0x${'e'.repeat(64)}`;
-    const policy = {
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    };
-    const oldPlan = await createPlan({ ...older, client: chain.client, ...policy });
+    const oldPlan = await createPlan({ ...planDefaults(chain.client), ...older });
     const newPlan = await createPlan({
+      ...planDefaults(chain.client),
       spec: newer,
       artifacts: older.artifacts,
-      client: chain.client,
-      ...policy,
     });
     const ws = await workspace();
     await apply({ ...older, spec: newer, plan: newPlan }, ws);
@@ -292,12 +275,7 @@ describe('apply on a private automining chain', () => {
     const input = fixture({ withCall: false });
     input.spec.contracts = input.spec.contracts.slice(0, 1);
     input.artifacts = new Map([['alpha', input.artifacts.get('alpha')]]);
-    input.plan = await createPlan({
-      ...input,
-      client: chain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
+    input.plan = await createPlan({ ...planDefaults(chain.client), ...input });
     const ws = await workspace();
     const changed = { formatVersion: 1, chain: input.plan.chain, resources: {} };
     await rejectsWith(
@@ -320,12 +298,7 @@ describe('apply on a private automining chain', () => {
         const input = fixture({ withCall: false });
         input.spec.contracts = input.spec.contracts.slice(0, 1);
         input.artifacts = new Map([['alpha', input.artifacts.get('alpha')]]);
-        input.plan = await createPlan({
-          ...input,
-          client: chain.client,
-          signers: { deployers: [deployerA.address] },
-          maxSpendWei: '100000000000000000000',
-        });
+        input.plan = await createPlan({ ...planDefaults(chain.client), ...input });
         const ws = await workspace();
         const dependencies = {
           async verifyResource(resource, client, options) {
@@ -384,12 +357,7 @@ describe('apply on a private automining chain', () => {
   test('rerun uses creation evidence for immutables without getters', async () => {
     const input = fixture({ withCall: false });
     for (const contract of input.spec.contracts) delete contract.checks;
-    input.plan = await createPlan({
-      ...input,
-      client: chain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
+    input.plan = await createPlan({ ...planDefaults(chain.client), ...input });
     const ws = await workspace();
     const first = await apply(input, ws);
     assert.equal(first.transactionsSigned, 4);
@@ -508,16 +476,12 @@ describe('apply on a private automining chain', () => {
 
       // The verification RPC can still replay gamma itself after its receipt.
       const result = await applyPlan({
+        ...applyDefaults(replayRejected, ws),
         plan,
         spec,
         artifacts,
-        client: replayRejected,
         verificationClient: chain.client,
-        signers: { deployer: [deployerA] },
-        stateFile: ws.stateFile,
-        journalFile: ws.journalFile,
         pipeline,
-        pollIntervalMs: 20,
       });
       assert.equal(result.status, 'applied', label);
       const records = await journalOf(ws.journalFile);
@@ -1006,7 +970,7 @@ describe('apply on a private automining chain', () => {
   test('an address occupied by other code is a conflict, and that plan cannot be retried', async () => {
     const input = await planFor();
     const ws = await workspace();
-    const alpha = input.plan.resources.find((resource) => resource.id === 'contract:alpha');
+    const alpha = findResource(input.plan, 'contract:alpha');
     await chain.rpc('anvil_setCode', [alpha.address, '0x60016000f3']);
     await rejectsWith(apply(input, ws), 'conflict', 'contract:alpha');
     assert.equal(await nonce(deployerA), 0);
@@ -1077,7 +1041,7 @@ describe('apply on a private automining chain', () => {
 
   test('a reviewed ceiling rejects a fee spike and counts earlier transactions by the same signer', async () => {
     const input = await planFor();
-    const alpha = input.plan.resources.find((resource) => resource.id === 'contract:alpha');
+    const alpha = findResource(input.plan, 'contract:alpha');
     const fees = await chain.client.estimateFeesPerGas();
     const gas = await estimateGasLimit(chain.client, {
       from: deployerA.address,
@@ -1104,7 +1068,7 @@ describe('apply on a private automining chain', () => {
 
   test('the reviewed ceiling still counts a verified signature after restart', async () => {
     const preliminary = await planFor();
-    const alpha = preliminary.plan.resources.find((resource) => resource.id === 'contract:alpha');
+    const alpha = findResource(preliminary.plan, 'contract:alpha');
     const fees = await feesFor(chain.client);
     const gas = await estimateGasLimit(chain.client, {
       from: deployerA.address,
@@ -1213,16 +1177,8 @@ describe('apply on a private automining chain', () => {
     });
     const alpha = one('alpha');
     const ws = await workspace();
-    const first = await createPlan({
-      ...alpha,
-      client: chain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
-    assert.equal(
-      first.resources.find((resource) => resource.id === 'contract:alpha').action,
-      'deploy',
-    );
+    const first = await createPlan({ ...planDefaults(chain.client), ...alpha });
+    assert.equal(findResource(first, 'contract:alpha').action, 'deploy');
     const beforeFirst = await chain.rpc('evm_snapshot');
     await applyPlan({
       ...alpha,
@@ -1249,7 +1205,7 @@ describe('apply on a private automining chain', () => {
     await chain.client.request({ method: 'evm_revert', params: [beforeFirst] });
     assert.equal(
       await chain.client.getCode({
-        address: first.resources.find((resource) => resource.id === 'contract:alpha').address,
+        address: findResource(first, 'contract:alpha').address,
       }),
       undefined,
     );
@@ -1266,16 +1222,8 @@ describe('apply on a private automining chain', () => {
     );
 
     const beta = one('beta');
-    const second = await createPlan({
-      ...beta,
-      client: chain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
-    assert.equal(
-      second.resources.find((resource) => resource.id === 'contract:beta').action,
-      'deploy',
-    );
+    const second = await createPlan({ ...planDefaults(chain.client), ...beta });
+    assert.equal(findResource(second, 'contract:beta').action, 'deploy');
     for (const journalFile of [path.join(ws.dir, 'beta-journal.jsonl'), ws.journalFile]) {
       const outcome = await applyPlan({
         ...beta,
@@ -1335,7 +1283,7 @@ describe('apply on a private automining chain', () => {
         'Builder B does not yet plan a call on a same-plan deploy target (coordinator decision 7).',
       );
     const input = await planFor();
-    const registry = input.plan.resources.find((resource) => resource.id === 'contract:registry');
+    const registry = findResource(input.plan, 'contract:registry');
     const hooks = {
       async afterRecord(record) {
         if (record.phase === 'verified' && record.actionId === 'contract:gamma')
@@ -1363,15 +1311,14 @@ describe('parallel apply on a manually mined chain', () => {
     const withCall = probe.resources.find((resource) => resource.kind === 'call').action === 'call';
     const { spec, artifacts } = fixture({ withCall });
     const plan = await createPlan({
+      ...planDefaults(chain.client),
       spec,
       artifacts,
-      client: chain.client,
       signers: {
         deployers: [deployerA.address, deployerB.address],
         owner: owner.address,
         parallel: true,
       },
-      maxSpendWei: '100000000000000000000',
     });
     const ws = await workspace();
     let signed = 0;
@@ -1384,15 +1331,12 @@ describe('parallel apply on a manually mined chain', () => {
       },
     };
     const result = await applyPlan({
+      ...applyDefaults(chain.client, ws),
       plan,
       spec,
       artifacts,
-      client: chain.client,
       signers: { deployer: [deployerA, deployerB], owner },
-      stateFile: ws.stateFile,
-      journalFile: ws.journalFile,
       parallel: true,
-      pollIntervalMs: 20,
       hooks,
     });
     assert.equal(result.status, 'applied');
@@ -1423,10 +1367,7 @@ describe('parallel apply on a manually mined chain', () => {
       assert.equal(signers.get('call:bindGamma'), owner.address.toLowerCase());
     }
     for (const resource of plan.resources.filter((item) => item.kind === 'contract')) {
-      assert.equal(
-        result.resources.find((item) => item.id === resource.id).address,
-        resource.address.toLowerCase(),
-      );
+      assert.equal(findResource(result, resource.id).address, resource.address.toLowerCase());
     }
   });
 });

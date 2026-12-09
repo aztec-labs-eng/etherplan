@@ -7,6 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { labProject } from '../ethp-fixtures.ts';
 import { parseSpec } from '../../src/spec/index.ts';
 import { deriveSalt } from '../../src/spec/salt.ts';
+import { findResource } from '../harness.ts';
 import { startAnvil, stopAnvil } from './anvil.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
@@ -240,10 +241,7 @@ command "apply" {
 
   const verified = succeeded(runCli(['verify', '--json']));
   assert.equal(verified.status, 'verified');
-  assert.deepEqual(
-    verified.resources.find((resource) => resource.id === 'call:bind').action,
-    'reuse',
-  );
+  assert.deepEqual(findResource(verified, 'call:bind').action, 'reuse');
 });
 
 test('a workspace reads its vars overlay from main.ethp and keeps separate state', async () => {

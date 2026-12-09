@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from '../project-cli.mjs';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { privateKeyToAccount } from 'viem/accounts';
 import { hashJson } from '../../src/identity.ts';
 import { loadSpec } from '../../src/input/project.ts';
+import { workspace } from '../harness.ts';
 import { startAnvil, stopAnvil } from './anvil.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -38,20 +38,14 @@ function cli(args, rpcUrl = '', signed = false) {
   });
 }
 
-async function workspace() {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-validation-'));
+// A workspace holding a copy of the state fixture spec that names its artifact by absolute path.
+async function specWorkspace() {
+  const ws = await workspace('etherplan-validation-');
   const spec = JSON.parse(await readFile(fixtureFile, 'utf8'));
   spec.contracts[0].artifact = artifactFile;
-  const specFile = path.join(directory, 'spec.json');
+  const specFile = path.join(ws.dir, 'spec.json');
   await writeFile(specFile, JSON.stringify(spec));
-  return {
-    directory,
-    spec,
-    specFile,
-    planFile: path.join(directory, 'plan.json'),
-    journalFile: path.join(directory, 'journal.jsonl'),
-    stateFile: path.join(directory, 'state.json'),
-  };
+  return { ...ws, spec, specFile };
 }
 
 async function save(ws) {
@@ -59,7 +53,7 @@ async function save(ws) {
 }
 
 test('validate works offline and distinguishes graph structure from artifact validation', async () => {
-  const ws = await workspace();
+  const ws = await specWorkspace();
   try {
     const valid = cli(['validate', '--fixture', ws.specFile]);
     assert.equal(valid.status, 0, valid.stderr);
@@ -76,7 +70,7 @@ test('validate works offline and distinguishes graph structure from artifact val
     assert.equal(missing.status, 1);
     assert.match(missing.stderr, /contract:stateFixture artifact .*missing\.json/);
 
-    await writeFile(path.join(ws.directory, 'broken.json'), '{oops');
+    await writeFile(path.join(ws.dir, 'broken.json'), '{oops');
     ws.spec.contracts[0].artifact = 'broken.json';
     await save(ws);
     const malformed = cli(['validate', '--fixture', ws.specFile]);
@@ -106,7 +100,7 @@ test('validate works offline and distinguishes graph structure from artifact val
     const artifact = JSON.parse(await readFile(artifactFile, 'utf8'));
     delete artifact.rawMetadata;
     delete artifact.metadata;
-    await writeFile(path.join(ws.directory, 'unidentified.json'), JSON.stringify(artifact));
+    await writeFile(path.join(ws.dir, 'unidentified.json'), JSON.stringify(artifact));
     ws.spec.contracts[0].artifact = 'unidentified.json';
     ws.spec.contracts[0].name = 'StateFixture';
     await save(ws);
@@ -128,7 +122,7 @@ test('validate works offline and distinguishes graph structure from artifact val
 
     const inconsistent = JSON.parse(await readFile(artifactFile, 'utf8'));
     inconsistent.contractName = 'Other';
-    await writeFile(path.join(ws.directory, 'inconsistent.json'), JSON.stringify(inconsistent));
+    await writeFile(path.join(ws.dir, 'inconsistent.json'), JSON.stringify(inconsistent));
     ws.spec.contracts[0].artifact = 'inconsistent.json';
     await save(ws);
     const conflict = cli(['validate', '--fixture', ws.specFile]);
@@ -140,7 +134,7 @@ test('validate works offline and distinguishes graph structure from artifact val
 
     const wrongAbi = JSON.parse(await readFile(artifactFile, 'utf8'));
     wrongAbi.abi.find((item) => item.name === 'setBinding').name = 'setOther';
-    await writeFile(path.join(ws.directory, 'wrong-abi.json'), JSON.stringify(wrongAbi));
+    await writeFile(path.join(ws.dir, 'wrong-abi.json'), JSON.stringify(wrongAbi));
     ws.spec.contracts[0].artifact = 'wrong-abi.json';
     await save(ws);
     const abiConflict = cli(['validate', '--fixture', ws.specFile]);
@@ -152,7 +146,7 @@ test('validate works offline and distinguishes graph structure from artifact val
 
     const invalidAbi = JSON.parse(await readFile(artifactFile, 'utf8'));
     invalidAbi.abi = [{}];
-    await writeFile(path.join(ws.directory, 'invalid-abi.json'), JSON.stringify(invalidAbi));
+    await writeFile(path.join(ws.dir, 'invalid-abi.json'), JSON.stringify(invalidAbi));
     ws.spec.contracts[0].artifact = 'invalid-abi.json';
     await save(ws);
     const badAbi = cli(['validate', '--fixture', ws.specFile]);
@@ -162,13 +156,13 @@ test('validate works offline and distinguishes graph structure from artifact val
       /contract:stateFixture artifact .*invalid-abi\.json.*ABI item 0 has an invalid kind/,
     );
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
   }
 });
 
 test('fresh CREATE2 getter error blocks plan and apply before signing or broadcast', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace();
+  const ws = await specWorkspace();
   try {
     const good = cli(
       [
@@ -200,7 +194,7 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
     assert.equal(invalid.stdout, '');
 
     // Model a saved plan from an older planner, with internally consistent hashes.
-    plan.specHash = hashJson(await loadSpec(path.join(ws.directory, 'main.ethp')));
+    plan.specHash = hashJson(await loadSpec(path.join(ws.dir, 'main.ethp')));
     const { planHash, ...fields } = plan;
     plan.planHash = hashJson(fields);
     await writeFile(ws.planFile, JSON.stringify(plan));
@@ -225,14 +219,14 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
     const journal = await readFile(ws.journalFile, 'utf8');
     assert.doesNotMatch(journal, /"phase":"signed"|"phase":"broadcast"/);
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('an already satisfied call still rejects a misspelled write method', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace();
+  const ws = await specWorkspace();
   try {
     const planned = cli(
       [
@@ -283,7 +277,7 @@ test('an already satisfied call still rejects a misspelled write method', async 
     assert.match(invalid.stderr, /call:bind method setBnding.*no ABI function/);
     assert.equal(await anvil.rpc('eth_getTransactionCount', [signer, 'latest']), nonce);
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });

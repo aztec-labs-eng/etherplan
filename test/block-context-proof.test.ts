@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -12,11 +11,7 @@ import { graph, parseSpec } from '../src/spec/index.ts';
 import { importResource, readState } from '../src/state/index.ts';
 import { verifyResource } from '../src/verification/index.ts';
 import { deployerA, startAnvil } from './execution/chain.ts';
-
-const planPolicy = {
-  signers: { deployers: [deployerA.address] },
-  maxSpendWei: '100000000000000000000',
-};
+import { applyDefaults, planDefaults, workspace } from './harness.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const build = JSON.parse(
@@ -44,35 +39,27 @@ function inputs(dependent = true) {
 
 async function setup() {
   const chain = await startAnvil();
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-block-proof-'));
+  const { stateFile, journalFile, cleanup } = await workspace('etherplan-block-proof-');
   return {
     chain,
-    stateFile: path.join(dir, 'state.json'),
-    journalFile: path.join(dir, 'journal.jsonl'),
+    stateFile,
+    journalFile,
     async close() {
       await chain.stop();
-      await rm(dir, { recursive: true, force: true });
+      await cleanup();
     },
   };
 }
 
-function apply({ chain, stateFile, journalFile }, input, extra = {}) {
-  return applyPlan({
-    ...input,
-    client: chain.client,
-    signers: { deployer: [deployerA] },
-    stateFile,
-    journalFile,
-    pollIntervalMs: 20,
-    ...extra,
-  });
+function apply(ws, input, extra = {}) {
+  return applyPlan({ ...applyDefaults(ws.chain.client, ws), ...input, ...extra });
 }
 
 test('a timestamp immutable remains verified across dependency waves and later plans', async () => {
   const ws = await setup();
   try {
     const input = inputs();
-    input.plan = await createPlan({ ...input, client: ws.chain.client, ...planPolicy });
+    input.plan = await createPlan({ ...planDefaults(ws.chain.client), ...input });
     assert.deepEqual(
       input.plan.resources.map((item) => item.action),
       ['deploy', 'deploy'],
@@ -90,7 +77,7 @@ test('a timestamp immutable remains verified across dependency waves and later p
 
     await ws.chain.rpc('evm_increaseTime', [3600]);
     await ws.chain.rpc('evm_mine', []);
-    const replanned = await createPlan({ ...input, client: ws.chain.client, state, ...planPolicy });
+    const replanned = await createPlan({ ...planDefaults(ws.chain.client), ...input, state });
     assert.deepEqual(
       replanned.resources.map((item) => item.action),
       ['reuse', 'reuse'],
@@ -98,10 +85,9 @@ test('a timestamp immutable remains verified across dependency waves and later p
     const legacy = structuredClone(state);
     for (const record of Object.values(legacy.resources)) delete record.creationProof;
     const reconstructed = await createPlan({
+      ...planDefaults(ws.chain.client),
       ...input,
-      client: ws.chain.client,
       state: legacy,
-      ...planPolicy,
     });
     assert.deepEqual(
       reconstructed.resources.map((item) => item.action),
@@ -119,7 +105,7 @@ test('a verified journal anchor survives interruption before state persistence',
   const ws = await setup();
   try {
     const input = inputs(false);
-    input.plan = await createPlan({ ...input, client: ws.chain.client, ...planPolicy });
+    input.plan = await createPlan({ ...planDefaults(ws.chain.client), ...input });
     await assert.rejects(
       apply(ws, input, {
         hooks: {

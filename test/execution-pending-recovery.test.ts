@@ -1,14 +1,13 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { createWalletClient, encodeFunctionData, http } from 'viem';
 import { applyPlan } from '../src/execution/index.ts';
 import { hashJson } from '../src/identity.ts';
 import { createPlan } from '../src/planning/index.ts';
-import { deployerA, fixture, outsider, owner, spare, startAnvil } from './execution/chain.ts';
+import { fixture, outsider, owner, spare, startAnvil } from './execution/chain.ts';
 import { registryArtifact } from './execution/contracts.ts';
+import { applyDefaults, findResource, planDefaults, workspace } from './harness.ts';
 
 const callId = 'call:bind';
 const highFees = { maxFeePerGas: 10_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
@@ -48,25 +47,15 @@ async function records(file: string) {
 }
 
 async function setup(chain: Awaited<ReturnType<typeof startAnvil>>) {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-pending-recovery-'));
-  const stateFile = path.join(dir, 'state.json');
-  const journalFile = path.join(dir, 'journal.jsonl');
+  const { stateFile, journalFile } = await workspace('etherplan-pending-recovery-');
   const artifact = countedRegistry();
   const base = fixture({ withCall: false });
   base.spec.contracts = base.spec.contracts.filter((contract) => contract.id === 'registry');
   base.spec.contracts[0].args = [];
   base.artifacts = new Map([['registry', artifact]]);
-  const deployment = await createPlan({
-    ...base,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
-    maxSpendWei: '100000000000000000000',
-  });
+  const deployment = await createPlan({ ...planDefaults(chain.client), ...base });
   const common = {
-    client: chain.client,
-    signers: { deployer: [deployerA], owner },
-    stateFile,
-    journalFile,
+    ...applyDefaults(chain.client, { stateFile, journalFile }, { owner: true }),
     pollIntervalMs: 10,
     receiptTimeoutMs: 100,
   };
@@ -85,14 +74,12 @@ async function setup(chain: Awaited<ReturnType<typeof startAnvil>>) {
     },
   ];
   const plan = await createPlan({
+    ...planDefaults(chain.client, { owner: true }),
     spec,
     artifacts: base.artifacts,
-    client: chain.client,
     state,
-    signers: { deployers: [deployerA.address], owner: owner.address },
-    maxSpendWei: '100000000000000000000',
   });
-  assert.equal(plan.resources.find((resource) => resource.id === callId)?.action, 'call');
+  assert.equal(findResource(plan, callId)?.action, 'call');
   return { input: { spec, artifacts: base.artifacts, plan, ...common }, address, journalFile };
 }
 

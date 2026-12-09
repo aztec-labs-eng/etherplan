@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { InternalRpcError, TransactionReceiptNotFoundError } from 'viem';
@@ -8,6 +6,7 @@ import { applyPlan } from '../src/execution/index.ts';
 import { readLocalJournal } from '../src/execution/journal.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, fixtureMany, startAnvil } from './execution/chain.ts';
+import { applyDefaults, workspace } from './harness.ts';
 
 // Each row fails one read once. 'settling' and 'unindexed' fail it after the broadcast;
 // 'unindexed' also reports the receipt missing once, so settlement must read the nonce.
@@ -27,7 +26,7 @@ for (const [pipeline, phase, read = 'getTransactionReceipt'] of [
 ]) {
   test(`${pipeline ? 'pipeline' : 'serial'} ${phase} ${read} outage recovers without duplicate transactions`, async (t) => {
     const chain = await startAnvil();
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-receipt-recovery-'));
+    const ws = await workspace('etherplan-receipt-recovery-');
     try {
       const { spec, artifacts } = fixtureMany(1);
       const policy = { deployers: [deployerA.address], parallel: false };
@@ -39,16 +38,13 @@ for (const [pipeline, phase, read = 'getTransactionReceipt'] of [
         maxSpendWei: '100000000000000000000',
       };
       let input = {
+        ...applyDefaults(chain.client, ws),
         spec,
         artifacts,
         plan: await createPlan(planning),
-        client: chain.client,
-        signers: { deployer: [deployerA] },
         pipeline,
         pollIntervalMs: 1,
         receiptTimeoutMs: 5_000,
-        stateFile: path.join(dir, 'state.json'),
-        journalFile: path.join(dir, 'journal.jsonl'),
       };
       let historyHash;
       if (phase === 'history') {
@@ -60,8 +56,8 @@ for (const [pipeline, phase, read = 'getTransactionReceipt'] of [
         input = {
           ...input,
           plan: await createPlan(planning),
-          stateFile: path.join(dir, 'next-state.json'),
-          journalFile: path.join(dir, 'next-journal.jsonl'),
+          stateFile: path.join(ws.dir, 'next-state.json'),
+          journalFile: path.join(ws.dir, 'next-journal.jsonl'),
         };
       } else if (phase === 'signed' || phase === 'verified') {
         const interruption = new Error('interrupted apply');
@@ -131,7 +127,7 @@ for (const [pipeline, phase, read = 'getTransactionReceipt'] of [
       );
     } finally {
       await chain.stop();
-      await rm(dir, { recursive: true, force: true });
+      await ws.cleanup();
     }
   });
 }

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +10,7 @@ import { prepareResources } from '../src/planning/index.ts';
 import { parseSpec } from '../src/spec/index.ts';
 import { validateResources } from '../src/validation/index.ts';
 import { exampleSpec, normalizedArtifact, plan as savedPlan } from './interface-fixtures.ts';
+import { workspace } from './harness.ts';
 
 const directory = path.dirname(fileURLToPath(import.meta.url));
 const specFile = path.join(directory, 'fixtures/state-fixture.json');
@@ -204,7 +204,7 @@ test('offline validation checks constructor inputs and all declared libraries', 
 });
 
 test('apply preflight rejects an old invalid plan without invoking a signer or broadcast', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-invalid-preflight-'));
+  const files = await workspace('etherplan-invalid-preflight-');
   let signatures = 0;
   let broadcasts = 0;
   try {
@@ -234,14 +234,14 @@ test('apply preflight rejects an old invalid plan without invoking a signer or b
         artifacts: new Map([['example', normalizedArtifact]]),
         client,
         signers: { deployer: [signer] },
-        stateFile: path.join(directory, 'state.json'),
-        journalFile: path.join(directory, 'journal.jsonl'),
+        stateFile: files.stateFile,
+        journalFile: files.journalFile,
       }),
       /contract:example check misspelled.*no ABI function/,
     );
     assert.equal(signatures, 0);
     assert.equal(broadcasts, 0);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await files.cleanup();
   }
 });

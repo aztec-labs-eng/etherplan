@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { keccak256, toBytes } from 'viem';
 import { normalizeArtifact } from '../src/artifacts.ts';
 import { applyPlan } from '../src/execution/index.ts';
 import { createPlan } from '../src/planning/index.ts';
-import { deployerA, owner, startAnvil } from './execution/chain.ts';
+import { startAnvil } from './execution/chain.ts';
+import { applyDefaults, planDefaults, workspace } from './harness.ts';
 
 const ADDRESS = '0x00000000000000000000000000000000000000a1';
 const selector = (signature) => keccak256(toBytes(signature)).slice(2, 10);
@@ -106,21 +105,16 @@ async function setup(chain, { second = 'setB', external = false } = {}) {
   };
   const artifacts = new Map([['dual', artifact]]);
   const plan = await createPlan({
+    ...planDefaults(chain.client, { owner: true }),
     spec,
     artifacts,
-    client: chain.client,
-    signers: { deployers: [deployerA.address], owner: owner.address },
-    maxSpendWei: '100000000000000000000',
   });
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-postconditions-'));
+  const files = await workspace('etherplan-postconditions-');
   return {
+    ...applyDefaults(chain.client, files, { owner: true }),
     plan,
     spec,
     artifacts,
-    client: chain.client,
-    signers: { deployer: [deployerA], owner },
-    stateFile: path.join(dir, 'state.json'),
-    journalFile: path.join(dir, 'journal.jsonl'),
     pollIntervalMs: 10,
   };
 }

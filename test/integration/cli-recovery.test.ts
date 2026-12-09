@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from '../project-cli.mjs';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { readJournal, workspace } from '../harness.ts';
 import { startAnvil, stopAnvil } from './anvil.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
@@ -45,15 +45,6 @@ function runAsync(arguments_, rpcUrl) {
     stderr += chunk;
   });
   return { child, output: () => ({ stdout, stderr }) };
-}
-
-async function readJournal(file) {
-  try {
-    return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(JSON.parse);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
 }
 
 async function waitForPhase(file, child, phase) {
@@ -137,10 +128,9 @@ async function startRpcGate(target, stopAfter) {
 for (const phase of ['signed', 'broadcast', 'receipt']) {
   test(`apply resumes after SIGKILL at ${phase} without a duplicate transaction`, async () => {
     const anvil = await startAnvil();
-    const directory = await mkdtemp(path.join(os.tmpdir(), `etherplan-cli-${phase}-`));
-    const planFile = path.join(directory, 'plan.json');
-    const stateFile = path.join(directory, 'state.json');
-    const journalFile = path.join(directory, 'journal.jsonl');
+    const { planFile, stateFile, journalFile, cleanup } = await workspace(
+      `etherplan-cli-${phase}-`,
+    );
     let gate;
     try {
       const planned = runSync(
@@ -238,7 +228,7 @@ for (const phase of ['signed', 'broadcast', 'receipt']) {
       assert.equal(verified.status, 0, `${verified.stderr}\n${verified.stdout}`);
     } finally {
       await gate?.close();
-      await rm(directory, { recursive: true, force: true });
+      await cleanup();
       await stopAnvil(anvil);
     }
   });

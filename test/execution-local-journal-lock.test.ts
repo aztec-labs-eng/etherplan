@@ -3,13 +3,14 @@ import { spawn, spawnSync } from './project-cli.mjs';
 import { copyFile, link, mkdtemp, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { after, afterEach, before, beforeEach, test } from 'node:test';
+import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { defaultJournalFile } from '../src/cli/commands/apply.ts';
 import { openJournal } from '../src/execution/journal.ts';
 import { acquireLock, localJournalLockFile } from '../src/execution/lock.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { accounts, fixture, startAnvil, TEST_KEYS } from './execution/chain.ts';
+import { planDefaults, snapshotEachTest } from './harness.ts';
 
 const childFile = fileURLToPath(
   new URL('./execution/local-journal-lock-child.ts', import.meta.url),
@@ -19,7 +20,6 @@ const lockRaceChildFile = fileURLToPath(
 );
 const projectDirectory = fileURLToPath(new URL('..', import.meta.url));
 let chain;
-let snapshot;
 
 before(async () => {
   chain = await startAnvil();
@@ -27,12 +27,7 @@ before(async () => {
 after(async () => {
   await chain?.stop();
 });
-beforeEach(async () => {
-  snapshot = await chain.rpc('evm_snapshot');
-});
-afterEach(async () => {
-  await chain.rpc('evm_revert', [snapshot]);
-});
+snapshotEachTest(() => chain);
 
 async function workspace() {
   return mkdtemp(path.join(os.tmpdir(), 'etherplan-local-journal-lock-'));
@@ -43,10 +38,9 @@ async function planned(dir, contractId, signerIndex) {
   input.spec.contracts = input.spec.contracts.filter((contract) => contract.id === contractId);
   input.artifacts = new Map([...input.artifacts].filter(([name]) => name === contractId));
   const plan = await createPlan({
+    ...planDefaults(chain.client),
     ...input,
-    client: chain.client,
     signers: { deployers: [accounts[signerIndex].address] },
-    maxSpendWei: '100000000000000000000',
   });
   const planFile = path.join(dir, `${contractId}-${signerIndex}.plan.json`);
   await writeFile(planFile, JSON.stringify(plan));

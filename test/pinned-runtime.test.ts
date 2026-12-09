@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { getContractAddress, keccak256 } from 'viem';
 import { applyPlan, readLocalJournal } from '../src/execution/index.ts';
@@ -16,6 +13,7 @@ import { readState } from '../src/state/index.ts';
 import { verifyResource } from '../src/verification/index.ts';
 import { deployerA, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { applyDefaults, planDefaults, readJournal, workspace } from './harness.ts';
 
 // Constructor creates a child, writes its CREATE address into PUSH32, and returns
 // a parent runtime whose implementation() getter always returns that address.
@@ -47,7 +45,7 @@ const salt = `0x${'37'.repeat(32)}`;
 
 async function fixture() {
   const chain = await startAnvil();
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-pinned-'));
+  const { stateFile, journalFile, cleanup } = await workspace('etherplan-pinned-');
   const factoryAddress = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
   const factoryCode = await chain.client.getCode({ address: factoryAddress });
   assert.ok(factoryCode && factoryCode !== '0x');
@@ -67,28 +65,21 @@ async function fixture() {
   const parentHash = keccak256(runtime);
   const childHash = keccak256(CHILD_CODE);
   const input = {
+    ...planDefaults(chain.client),
     spec,
     artifacts,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
     maxSpendWei: '1000000000000000000',
   };
-  const stateFile = path.join(dir, 'state.json');
-  const journalFile = path.join(dir, 'journal.jsonl');
   const apply = (plan) =>
     applyPlan({
+      ...applyDefaults(chain.client, { stateFile, journalFile }),
       plan,
       spec,
       artifacts,
-      client: chain.client,
-      signers: { deployer: [deployerA] },
-      stateFile,
-      journalFile,
-      pollIntervalMs: 20,
     });
   const close = async () => {
     await chain.stop();
-    await rm(dir, { recursive: true, force: true });
+    await cleanup();
   };
   return {
     chain,
@@ -331,9 +322,7 @@ test('pin edits after planning stop before signing', async () => {
     await assert.rejects(ws.apply(plan), (error) => error.code === 'stale-spec');
     assert.equal(await ws.chain.client.getTransactionCount({ address: deployerA.address }), 0);
     assert.equal(
-      (await readLocalJournal(ws.journalFile).catch(() => [])).filter(
-        (record) => record.phase === 'signed',
-      ).length,
+      (await readJournal(ws.journalFile)).filter((record) => record.phase === 'signed').length,
       0,
     );
   } finally {
@@ -395,15 +384,11 @@ test('pipeline signing records the pinned commitment before its signature', asyn
       pipeline: { deployers: [deployerA.address], parallel: false },
     });
     const result = await applyPlan({
+      ...applyDefaults(ws.chain.client, ws),
       plan,
       spec: ws.spec,
       artifacts: ws.artifacts,
-      client: ws.chain.client,
-      signers: { deployer: [deployerA] },
-      stateFile: ws.stateFile,
-      journalFile: ws.journalFile,
       pipeline: true,
-      pollIntervalMs: 20,
     });
     assert.equal(result.status, 'applied');
     const records = await readLocalJournal(ws.journalFile);
@@ -497,14 +482,10 @@ test('rebuilt artifact with unchanged bytecode keeps a pinned proof verified', a
     assert.equal(parent.observation.stateComparison.artifactDrift.accepted, true);
     assert.equal(parent.observation.creationProof.method, 'pinned-runtime');
     const result = await applyPlan({
+      ...applyDefaults(ws.chain.client, ws),
       plan: replanned,
       spec: ws.spec,
       artifacts,
-      client: ws.chain.client,
-      signers: { deployer: [deployerA] },
-      stateFile: ws.stateFile,
-      journalFile: ws.journalFile,
-      pollIntervalMs: 20,
     });
     assert.equal(result.transactionsSigned, 0);
     const rebaselined = await readState(ws.stateFile);

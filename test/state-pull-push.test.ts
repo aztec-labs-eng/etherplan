@@ -13,6 +13,7 @@ import { createPlan, prepareResources } from '../src/planning/index.ts';
 import { graph, parseSpec } from '../src/spec/index.ts';
 import { deployerA, fixtureMany, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { planDefaults } from './harness.ts';
 
 // Same constructor-creates-a-child artifact as pinned-runtime.test.ts.
 const RUNTIME = `0x7f${'00'.repeat(32)}60005260206000f3`;
@@ -75,10 +76,9 @@ async function setup() {
     genesisHash,
   };
   const input = {
+    ...planDefaults(chain.client),
     spec,
     artifacts,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
     maxSpendWei: '1000000000000000000',
   };
   const apply = (backend, plan, extra = {}) =>

@@ -15,6 +15,7 @@ import { applyPlan } from '../src/execution/index.ts';
 import { signEnvelope } from '../src/execution/transactions.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, deployerB, fixture, fixtureMany, startAnvil } from './execution/chain.ts';
+import { planDefaults } from './harness.ts';
 
 const chainIdentity = { id: 31337, genesisHash: `0x${'aa'.repeat(32)}` };
 const scope = deploymentScope({ project: 'test', environment: 'dev', label: 'one' }, chainIdentity);
@@ -696,12 +697,7 @@ test('a new runner recovers encrypted signed bytes without a file or a second si
   const input = fixture({ withCall: false });
   input.spec.contracts = input.spec.contracts.slice(0, 1);
   input.artifacts = new Map([['alpha', input.artifacts.get('alpha')]]);
-  const plan = await createPlan({
-    ...input,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
-    maxSpendWei: '100000000000000000000',
-  });
+  const plan = await createPlan({ ...planDefaults(chain.client), ...input });
   const genesisHash = (await chain.client.getBlock({ blockNumber: 0n })).hash;
   const deployment = deploymentScope(
     { project: 'test', environment: 'dev', label: 'recover' },
@@ -776,12 +772,7 @@ test('a new runner finds the unfinished saved plan from the journal alone and re
     const input = fixture({ withCall: false });
     input.spec.contracts = input.spec.contracts.slice(0, 1);
     input.artifacts = new Map([['alpha', input.artifacts.get('alpha')]]);
-    const plan = await createPlan({
-      ...input,
-      client: localChain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
+    const plan = await createPlan({ ...planDefaults(localChain.client), ...input });
     const genesisHash = (await localChain.client.getBlock({ blockNumber: 0n })).hash;
     const deployment = deploymentScope(
       { project: 'test', environment: 'dev', label: 'unfinished' },
@@ -910,12 +901,7 @@ test('another label cannot spend a signer nonce while its saved signature is unr
       const input = fixture({ withCall: false });
       input.spec.contracts = input.spec.contracts.filter((contract) => contract.id === name);
       input.artifacts = new Map([[name, input.artifacts.get(name)]]);
-      const plan = await createPlan({
-        ...input,
-        client: localChain.client,
-        signers: { deployers: [deployerA.address] },
-        maxSpendWei: '100000000000000000000',
-      });
+      const plan = await createPlan({ ...planDefaults(localChain.client), ...input });
       return {
         ...input,
         plan,
@@ -961,12 +947,7 @@ test('an external signer cannot change the destination before journal persistenc
     const input = fixture({ withCall: false });
     input.spec.contracts = input.spec.contracts.slice(0, 1);
     input.artifacts = new Map([['alpha', input.artifacts.get('alpha')]]);
-    const plan = await createPlan({
-      ...input,
-      client: localChain.client,
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
-    });
+    const plan = await createPlan({ ...planDefaults(localChain.client), ...input });
     const genesisHash = (await localChain.client.getBlock({ blockNumber: 0n })).hash;
     const deployment = deploymentScope(
       { project: 'test', environment: 'dev', label: 'bad-signer' },

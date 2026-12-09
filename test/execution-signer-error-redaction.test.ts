@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { pathToFileURL } from 'node:url';
@@ -12,13 +11,14 @@ import { createSignerServiceProvider } from '../src/execution/signer-service.ts'
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, fixtureMany, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { planDefaults, workspace } from './harness.ts';
 import { prepareJsonProject } from './project-cli.mjs';
 
 const urlSecret = 'SENTINEL_SIGNER_URL_SECRET';
 const responseSecret = 'SENTINEL_SIGNER_RESPONSE_SECRET';
 
 test('signer service rejects credential URLs without echoing them to the CLI', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-signer-url-'));
+  const { dir: directory, stateFile, cleanup } = await workspace('etherplan-signer-url-');
   const oldArgv = process.argv;
   const oldCwd = process.cwd();
   const oldRpcUrl = process.env.ETH_RPC_URL;
@@ -47,7 +47,7 @@ test('signer service rejects credential URLs without echoing them to the CLI', a
       '--signer-module',
       signerModule,
       '--state',
-      path.join(directory, 'state.json'),
+      stateFile,
       '--max-spend-wei',
       '1000000',
       '--out',
@@ -86,7 +86,7 @@ test('signer service rejects credential URLs without echoing them to the CLI', a
     else process.env.ETH_RPC_URL = oldRpcUrl;
     console.error = oldError;
     process.exitCode = 0;
-    await rm(directory, { recursive: true, force: true });
+    await cleanup();
   }
 });
 
@@ -95,10 +95,9 @@ test('malformed signer response cannot enter production journal, result, or repo
   try {
     const input = fixtureMany(1);
     const plan = await createPlan({
+      ...planDefaults(chain.client),
       ...input,
-      client: chain.client,
       signers: { deployers: [deployerA.address], parallel: false },
-      maxSpendWei: '100000000000000000000',
     });
     const scope = deploymentScope(
       { project: 'signer-redaction', environment: 'test', label: 'remote' },

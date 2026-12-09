@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { concatHex, createWalletClient, http, keccak256 } from 'viem';
 import { applyPlan } from '../src/execution/index.ts';
@@ -13,6 +10,7 @@ import { PROBE_ADDRESS, verifyResource } from '../src/verification/index.ts';
 import { readLocalJournal } from '../src/execution/journal.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
 import { deployerA, deployerB, startAnvil } from './execution/chain.ts';
+import { applyDefaults, planDefaults, workspace } from './harness.ts';
 
 const FACTORY = '0x4e59b44847b379578588920cA78FbF26c0B4956C';
 const SALT = `0x${'93'.repeat(32)}`;
@@ -29,7 +27,7 @@ const artifact = { ...artifactFields, artifactHash: hashJson(artifactFields) };
 
 async function setup() {
   const chain = await startAnvil();
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-creation-provenance-'));
+  const { stateFile, journalFile, cleanup } = await workspace('etherplan-creation-provenance-');
   const factoryCode = await chain.client.getCode({ address: FACTORY });
   assert.ok(factoryCode && factoryCode !== '0x');
   const spec = {
@@ -44,14 +42,11 @@ async function setup() {
   const resource = prepareResources(spec, graph(parseSpec(spec)), artifacts).resources[0];
   assert.equal(resource.kind, 'contract');
   const input = {
+    ...planDefaults(chain.client),
     spec,
     artifacts,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
     maxSpendWei: '1000000000000000000',
   };
-  const stateFile = path.join(directory, 'state.json');
-  const journalFile = path.join(directory, 'journal.jsonl');
   const attack = async () => {
     const wallet = createWalletClient({ account: deployerB, transport: http(chain.url) });
     const hash = await wallet.sendTransaction({
@@ -69,19 +64,15 @@ async function setup() {
   };
   const apply = (plan, extra = {}) =>
     applyPlan({
+      ...applyDefaults(chain.client, { stateFile, journalFile }),
       plan,
       spec,
       artifacts,
-      client: chain.client,
-      signers: { deployer: [deployerA] },
-      stateFile,
-      journalFile,
-      pollIntervalMs: 20,
       ...extra,
     });
   const close = async () => {
     await chain.stop();
-    await rm(directory, { recursive: true, force: true });
+    await cleanup();
   };
   return { chain, spec, artifacts, resource, input, stateFile, journalFile, apply, attack, close };
 }

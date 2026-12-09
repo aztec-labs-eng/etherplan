@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from '../project-cli.mjs';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
+import { findResource, readJournal, workspace } from '../harness.ts';
 import { startAnvil, stopAnvil } from './anvil.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
@@ -38,35 +38,20 @@ function runSync(arguments_, rpcUrl, signed = false) {
   });
 }
 
-async function workspace(prefix) {
-  const directory = await mkdtemp(path.join(os.tmpdir(), prefix));
+// A workspace holding a copy of the state fixture spec that names its artifact by absolute path.
+async function specWorkspace(prefix) {
+  const ws = await workspace(prefix);
   const spec = JSON.parse(await readFile(sourceSpecFile, 'utf8'));
   spec.contracts[0].artifact = artifactFile;
-  const specFile = path.join(directory, 'spec.json');
+  const specFile = path.join(ws.dir, 'spec.json');
   await writeFile(specFile, `${JSON.stringify(spec, null, 2)}\n`);
-  return {
-    directory,
-    spec,
-    specFile,
-    planFile: path.join(directory, 'plan.json'),
-    stateFile: path.join(directory, 'state.json'),
-    journalFile: path.join(directory, 'journal.jsonl'),
-  };
-}
-
-async function records(file) {
-  try {
-    return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(JSON.parse);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
+  return { ...ws, spec, specFile };
 }
 
 async function waitForSigned(file, child) {
   const deadline = Date.now() + 10_000;
   while (Date.now() < deadline) {
-    const journal = await records(file);
+    const journal = await readJournal(file);
     if (
       journal.some(
         (record) => record.actionId === 'contract:stateFixture' && record.phase === 'signed',
@@ -124,7 +109,7 @@ async function signedGate(target) {
 
 test('apply without a saved plan retries a transient receipt failure while planning', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-autoplan-');
+  const ws = await specWorkspace('etherplan-cli-autoplan-');
   let proxy;
   try {
     const planned = runSync(
@@ -209,14 +194,14 @@ test('apply without a saved plan retries a transient receipt failure while plann
     assert.equal(JSON.parse(stdout).transactionsSigned, 0);
   } finally {
     await proxy?.close();
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('apply rejects a spec changed after planning before any signature', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-stale-');
+  const ws = await specWorkspace('etherplan-cli-stale-');
   try {
     const planned = runSync(
       [
@@ -255,18 +240,18 @@ test('apply rejects a spec changed after planning before any signature', async (
     assert.match(`${applied.stdout}\n${applied.stderr}`, /stale-spec/i);
     assert.equal(await anvil.rpc('eth_getTransactionCount', [deployer.address, 'latest']), '0x0');
     assert.equal(
-      (await records(ws.journalFile)).some((record) => record.phase === 'signed'),
+      (await readJournal(ws.journalFile)).some((record) => record.phase === 'signed'),
       false,
     );
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('an insufficient deployer balance stops before signing and resumes after funding', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-funding-');
+  const ws = await specWorkspace('etherplan-cli-funding-');
   try {
     const planned = runSync(
       [
@@ -303,7 +288,7 @@ test('an insufficient deployer balance stops before signing and resumes after fu
     assert.equal(stopped.status, 1);
     assert.match(`${stopped.stdout}\n${stopped.stderr}`, /insufficient-funds/i);
     assert.equal(
-      (await records(ws.journalFile)).some((record) => record.phase === 'signed'),
+      (await readJournal(ws.journalFile)).some((record) => record.phase === 'signed'),
       false,
     );
 
@@ -327,14 +312,14 @@ test('an insufficient deployer balance stops before signing and resumes after fu
     assert.equal(await anvil.rpc('eth_getTransactionCount', [deployer.address, 'latest']), '0x1');
     assert.equal(await anvil.rpc('eth_getTransactionCount', [owner.address, 'latest']), '0x1');
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('apply --max-spend-wei caps a saved plan below its own ceiling before signing', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-cap-');
+  const ws = await specWorkspace('etherplan-cli-cap-');
   try {
     const planned = runSync(
       [
@@ -372,18 +357,18 @@ test('apply --max-spend-wei caps a saved plan below its own ceiling before signi
     assert.match(`${capped.stdout}\n${capped.stderr}`, /budget-exceeded/i);
     assert.equal(await anvil.rpc('eth_getTransactionCount', [deployer.address, 'latest']), '0x0');
     assert.equal(
-      (await records(ws.journalFile)).some((record) => record.phase === 'signed'),
+      (await readJournal(ws.journalFile)).some((record) => record.phase === 'signed'),
       false,
     );
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('CLI replans from a verified deployment in the journal after a later call fails', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-partial-');
+  const ws = await specWorkspace('etherplan-cli-partial-');
   try {
     const desired = ws.spec.calls[0].check.equals;
     ws.spec.calls[0].check.equals = { ref: 'values.beneficiary' };
@@ -421,7 +406,7 @@ test('CLI replans from a verified deployment in the journal after a later call f
     assert.equal(failed.status, 1);
     assert.match(`${failed.stdout}\n${failed.stderr}`, /postcondition/);
     assert.ok(
-      (await records(ws.journalFile)).some(
+      (await readJournal(ws.journalFile)).some(
         (record) => record.phase === 'verified' && record.actionId === 'contract:stateFixture',
       ),
     );
@@ -447,7 +432,7 @@ test('CLI replans from a verified deployment in the journal after a later call f
     );
     assert.equal(corrected.status, 0, `${corrected.stderr}\n${corrected.stdout}`);
     const plan = JSON.parse(corrected.stdout);
-    const contract = plan.resources.find((resource) => resource.id === 'contract:stateFixture');
+    const contract = findResource(plan, 'contract:stateFixture');
     assert.equal(contract.action, 'reuse');
     assert.ok(contract.observation.creationProof);
     const resumed = runSync(
@@ -471,14 +456,14 @@ test('CLI replans from a verified deployment in the journal after a later call f
     const state = JSON.parse(await readFile(ws.stateFile, 'utf8'));
     assert.equal(state.resources['contract:stateFixture'].provenance.kind, 'apply');
   } finally {
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });
 
 test('a consumed signed nonce keeps the first signature live on later runs', async () => {
   const anvil = await startAnvil();
-  const ws = await workspace('etherplan-cli-nonce-');
+  const ws = await specWorkspace('etherplan-cli-nonce-');
   let gate;
   try {
     const planned = runSync(
@@ -554,7 +539,7 @@ test('a consumed signed nonce keeps the first signature live on later runs', asy
     assert.equal(stopped.status, 1);
     assert.match(`${stopped.stdout}\n${stopped.stderr}`, /nonce-race/i);
     assert.ok(
-      (await records(ws.journalFile)).some(
+      (await readJournal(ws.journalFile)).some(
         (record) => record.phase === 'failed' && record.code === 'nonce-race',
       ),
     );
@@ -577,14 +562,14 @@ test('a consumed signed nonce keeps the first signature live on later runs', asy
     assert.equal(resumed.status, 1);
     assert.match(`${resumed.stdout}\n${resumed.stderr}`, /nonce-race/i);
     assert.equal(
-      (await records(ws.journalFile)).filter((record) => record.phase === 'signed').length,
+      (await readJournal(ws.journalFile)).filter((record) => record.phase === 'signed').length,
       1,
     );
     assert.equal(await anvil.rpc('eth_getTransactionCount', [deployer.address, 'latest']), '0x1');
     assert.equal(await anvil.rpc('eth_getTransactionCount', [owner.address, 'latest']), '0x0');
   } finally {
     await gate?.close();
-    await rm(ws.directory, { recursive: true, force: true });
+    await ws.cleanup();
     await stopAnvil(anvil);
   }
 });

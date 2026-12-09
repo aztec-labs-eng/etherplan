@@ -8,6 +8,7 @@ import { createPlan } from '../src/planning/index.ts';
 import { state as exampleState } from './interface-fixtures.ts';
 import { deployerA, fixture, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { planDefaults } from './harness.ts';
 
 const keptAddress = '0x00000000000000000000000000000000000000a1';
 const oldController = '0x00000000000000000000000000000000000000a2';
@@ -190,10 +191,7 @@ test('mixed execution preserves retired records on failure, then removes them on
   const input = fixture({ withCall: false });
   input.spec.contracts = input.spec.contracts.filter(({ id }) => id === 'alpha');
   input.spec.externals = ws.spec.externals;
-  const plan = await ws.plan(input, {
-    signers: { deployers: [deployerA.address] },
-    maxSpendWei: '100000000000000000000',
-  });
+  const plan = await ws.plan(input, planDefaults(chain.client));
   const options = { ...input, signers: { deployer: [deployerA] } };
   const before = await ws.backend.stateStore.read(ws.scope);
   await assert.rejects(
@@ -222,10 +220,7 @@ test('an unresolved transaction from another plan blocks retirement without edit
   const ws = await setup();
   const input = fixture({ withCall: false });
   input.spec.contracts = input.spec.contracts.filter(({ id }) => id === 'beta');
-  const plan = await ws.plan(input, {
-    signers: { deployers: [deployerA.address] },
-    maxSpendWei: '100000000000000000000',
-  });
+  const plan = await ws.plan(input, planDefaults(chain.client));
   await assert.rejects(
     ws.apply(plan, {
       ...input,

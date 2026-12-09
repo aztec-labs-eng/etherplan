@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
+import { findResource } from '../harness.ts';
 import { startAnvil, stopAnvil } from './anvil.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
@@ -326,8 +327,8 @@ test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined wi
   assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
   const plan = JSON.parse(planned.stdout);
   assert.ok(plan.resources.every((resource) => resource.action === 'reuse'));
-  const drift = plan.resources.find((resource) => resource.id === 'contract:stateFixture')
-    .observation.stateComparison.artifactDrift;
+  const drift = findResource(plan, 'contract:stateFixture').observation.stateComparison
+    .artifactDrift;
   assert.equal(drift.accepted, true);
   assert.equal(drift.previousArtifactHash, prior.artifactHash);
   assert.equal(drift.artifactHash, plan.artifactHashes['contract:stateFixture']);

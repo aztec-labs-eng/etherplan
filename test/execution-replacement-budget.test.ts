@@ -1,11 +1,9 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { applyPlan } from '../src/execution/index.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, fixtureMany, startAnvil } from './execution/chain.ts';
+import { applyDefaults, readJournal, workspace } from './harness.ts';
 
 const originalFees = { maxFeePerGas: 10_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n };
 const replacementFees = {
@@ -13,18 +11,6 @@ const replacementFees = {
   maxPriorityFeePerGas: '4000000000',
   maxCostWei: '5000000000000000',
 };
-
-async function workspace() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-replacement-budget-'));
-  return { stateFile: path.join(dir, 'state.json'), journalFile: path.join(dir, 'journal.jsonl') };
-}
-
-async function recordsOf(file: string) {
-  return (await readFile(file, 'utf8').catch(() => ''))
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
 
 async function rejectsCode(promise: Promise<unknown>, code: string) {
   await assert.rejects(promise, (error) => {
@@ -46,13 +32,13 @@ async function stuckPlan(
     pipeline: { deployers: [deployerA.address], parallel: false },
     maxSpendWei,
   });
-  const ws = await workspace();
+  const ws = await workspace('etherplan-replacement-budget-');
   const input = { plan, spec, artifacts };
   await rejectsCode(
     apply(chain, input, ws, { fees: originalFees, receiptTimeoutMs: 80 }),
     'receipt-timeout',
   );
-  const records = await recordsOf(ws.journalFile);
+  const records = await readJournal(ws.journalFile);
   assert.equal(records.filter((record) => record.phase === 'signed').length, count);
   return { input, ws, records };
 }
@@ -64,13 +50,9 @@ function apply(
   options: Record<string, unknown> = {},
 ) {
   return applyPlan({
+    ...applyDefaults(chain.client, ws),
     ...input,
-    client: chain.client,
-    signers: { deployer: [deployerA] },
-    stateFile: ws.stateFile,
-    journalFile: ws.journalFile,
     pipeline: true,
-    pollIntervalMs: 20,
     receiptTimeoutMs: 80,
     ...options,
   });
@@ -94,7 +76,7 @@ test('a CLI-equivalent replacement cannot exceed the saved plan ceiling', async 
     assert.ok(proposed < BigInt(replacementFees.maxCostWei));
 
     await rejectsCode(apply(chain, input, ws, { replacementFees }), 'budget-exceeded');
-    const after = await recordsOf(ws.journalFile);
+    const after = await readJournal(ws.journalFile);
     assert.equal(after.filter((record) => record.phase === 'signed').length, 1);
     assert.equal(
       after.filter((record) => record.phase === 'intent' && record.replacement).length,
@@ -120,7 +102,7 @@ test('a fitting replacement settles and variants at its nonce commit only the la
       },
     });
     assert.equal(result.status, 'applied');
-    const records = await recordsOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     const variants = records.filter((record) => record.phase === 'signed');
     assert.equal(variants.length, 2);
     assert.equal(variants[0].nonce, variants[1].nonce);
@@ -152,7 +134,7 @@ test('another signed nonce makes the aggregate exceed the saved ceiling', async 
     assert.ok(replacementCost + cost(intents[1]) > BigInt(input.plan.maxSpendWei));
 
     await rejectsCode(apply(chain, input, ws, { replacementFees }), 'budget-exceeded');
-    const after = await recordsOf(ws.journalFile);
+    const after = await readJournal(ws.journalFile);
     assert.equal(after.filter((record) => record.phase === 'signed').length, 2);
     assert.equal(
       after.filter((record) => record.phase === 'intent' && record.replacement).length,
@@ -180,7 +162,7 @@ test('a tighter programmatic budget rejects an orphaned replacement intent befor
       /stop after replacement intent/,
     );
     assert.equal(
-      (await recordsOf(ws.journalFile)).filter(
+      (await readJournal(ws.journalFile)).filter(
         (record) => record.phase === 'intent' && record.replacement,
       ).length,
       1,
@@ -190,7 +172,7 @@ test('a tighter programmatic budget rejects an orphaned replacement intent befor
       apply(chain, input, ws, { budgets: { [deployerA.address]: '1000000000000000' } }),
       'budget-exceeded',
     );
-    const after = await recordsOf(ws.journalFile);
+    const after = await readJournal(ws.journalFile);
     assert.equal(after.filter((record) => record.phase === 'signed').length, 1);
     assert.equal(
       after.filter((record) => record.phase === 'intent' && record.replacement).length,

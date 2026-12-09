@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { after, afterEach, before, beforeEach, describe, test } from 'node:test';
 import { normalizeArtifact } from '../src/artifacts.ts';
 import { applyPlan } from '../src/execution/index.ts';
@@ -10,6 +8,13 @@ import { createPlan } from '../src/planning/index.ts';
 import { createSchedule } from '../src/scheduling/index.ts';
 import { deployerA, deployerB, fixture, owner, startAnvil } from './execution/chain.ts';
 import { holderArtifact } from './execution/contracts.ts';
+import {
+  applyDefaults,
+  findResource,
+  planDefaults,
+  readJournal,
+  workspace as harnessWorkspace,
+} from './harness.ts';
 
 const sample = JSON.parse(
   await readFile(new URL('./verification-fixtures/sample-build.json', import.meta.url), 'utf8'),
@@ -20,17 +25,7 @@ const DOUBLER = `${sample.sourceName}:Doubler`;
 const ONE = '0x0000000000000000000000000000000000000001';
 const salt = (digit) => `0x${digit.repeat(64)}`;
 
-async function workspace() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-dependencies-'));
-  return { stateFile: path.join(dir, 'state.json'), journalFile: path.join(dir, 'journal.jsonl') };
-}
-
-async function journalOf(file) {
-  return (await readFile(file, 'utf8').catch(() => ''))
-    .split('\n')
-    .filter(Boolean)
-    .map((line) => JSON.parse(line));
-}
+const workspace = () => harnessWorkspace('etherplan-dependencies-');
 
 function rehash(plan) {
   const { planHash, ...fields } = plan;
@@ -132,23 +127,19 @@ describe('split execution dependencies on a private chain', () => {
   const nonce = (account) => chain.client.getTransactionCount({ address: account.address });
   const planFor = (input, parallel = false) =>
     createPlan({
+      ...planDefaults(chain.client),
       ...input,
-      client: chain.client,
       signers: {
         deployers: parallel ? [deployerA.address, deployerB.address] : [deployerA.address],
         owner: owner.address,
         parallel,
       },
-      maxSpendWei: '100000000000000000000',
     }).then((plan) => ({ ...input, plan }));
   const apply = (input, ws, extra = {}) =>
     applyPlan({
+      ...applyDefaults(chain.client, ws),
       ...input,
-      client: chain.client,
       signers: { deployer: [deployerA, deployerB], owner },
-      stateFile: ws.stateFile,
-      journalFile: ws.journalFile,
-      pollIntervalMs: 20,
       ...extra,
     });
 
@@ -181,7 +172,7 @@ describe('split execution dependencies on a private chain', () => {
     assert.equal(result.status, 'applied');
     assert.equal(result.schedule.waves.length, 1);
 
-    const records = await journalOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     assert.ok(
       sequenceOf(records, 'signed', 'contract:stored') <
         sequenceOf(records, 'receipt', 'contract:target'),
@@ -232,7 +223,7 @@ describe('split execution dependencies on a private chain', () => {
 
     const ws = await workspace();
     assert.equal((await apply(planned, ws)).status, 'applied');
-    const records = await journalOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     assert.ok(
       sequenceOf(records, 'verified', 'contract:registry') <
         sequenceOf(records, 'intent', 'call:bindGamma'),
@@ -252,7 +243,7 @@ describe('split execution dependencies on a private chain', () => {
       'estimate-failed',
       'contract:linked',
     );
-    const failedRecords = await journalOf(failed.journalFile);
+    const failedRecords = await readJournal(failed.journalFile);
     assert.equal(failedRecords.filter((record) => record.phase === 'signed').length, 0);
     assert.equal(failedRecords.filter((record) => record.phase === 'verified').length, 0);
     assert.equal((await nonce(deployerA)) + (await nonce(deployerB)), 0);
@@ -265,12 +256,12 @@ describe('split execution dependencies on a private chain', () => {
     assert.deepEqual(ordered.plan.warnings, []);
     const ws = await workspace();
     assert.equal((await apply(ordered, ws, { parallel: true })).status, 'applied');
-    const records = await journalOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     assert.ok(
       sequenceOf(records, 'verified', 'contract:doubler') <
         sequenceOf(records, 'intent', 'contract:linked'),
     );
-    const linked = ordered.plan.resources.find((resource) => resource.id === 'contract:linked');
+    const linked = findResource(ordered.plan, 'contract:linked');
     assert.equal(
       await chain.client.readContract({
         address: linked.address,
@@ -295,7 +286,7 @@ describe('split execution dependencies on a private chain', () => {
       },
     };
     await rejectsWith(apply(input, ws, { hooks }), 'dependency', 'contract:stored');
-    const records = await journalOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     assert.equal(sequenceOf(records, 'intent', 'contract:stored'), undefined);
     assert.equal(await nonce(deployerA), 1);
   });
@@ -326,7 +317,7 @@ describe('split execution dependencies on a private chain', () => {
       receiptTimeoutMs: 5_000,
     });
     assert.equal(result.status, 'applied');
-    const records = await journalOf(ws.journalFile);
+    const records = await readJournal(ws.journalFile);
     assert.ok(
       sequenceOf(records, 'signed', 'contract:stored') <
         sequenceOf(records, 'broadcast-attempt', 'contract:target'),
@@ -366,7 +357,7 @@ describe('split execution dependencies on a private chain', () => {
       'contract:stored',
     );
     assert.equal(
-      sequenceOf(await journalOf(changed.journalFile), 'intent', 'contract:stored'),
+      sequenceOf(await readJournal(changed.journalFile), 'intent', 'contract:stored'),
       undefined,
     );
     assert.equal(await nonce(deployerA), 1);
@@ -385,14 +376,14 @@ describe('split execution dependencies on a private chain', () => {
       apply(input, ws, { ...pipelined, hooks: stopAfterSigning }),
       /stop after signing/,
     );
-    const signed = (await journalOf(ws.journalFile)).find(
+    const signed = (await readJournal(ws.journalFile)).find(
       (record) => record.phase === 'signed' && record.actionId === 'contract:stored',
     );
     const beforeChange = await chain.rpc('evm_snapshot');
     await chain.rpc('anvil_setCode', [target.address, '0x00']);
     await rejectsWith(apply(input, ws, pipelined), 'dependency', 'contract:stored');
     assert.equal(
-      sequenceOf(await journalOf(ws.journalFile), 'broadcast-attempt', 'contract:stored'),
+      sequenceOf(await readJournal(ws.journalFile), 'broadcast-attempt', 'contract:stored'),
       undefined,
     );
     assert.equal(await nonce(deployerA), 1);
@@ -404,7 +395,7 @@ describe('split execution dependencies on a private chain', () => {
       { actionId: 'contract:stored', transactionHash: signed.transactionHash },
     ]);
     assert.equal(
-      (await journalOf(ws.journalFile)).filter(
+      (await readJournal(ws.journalFile)).filter(
         (record) => record.phase === 'signed' && record.actionId === 'contract:stored',
       ).length,
       1,
@@ -439,15 +430,7 @@ describe('split execution dependencies on a private chain', () => {
             )
           : value;
     const hashOf = async (spec) =>
-      (
-        await createPlan({
-          ...storedAddress(),
-          spec,
-          client: chain.client,
-          signers: { deployers: [deployerA.address] },
-          maxSpendWei: '100000000000000000000',
-        })
-      ).planHash;
+      (await createPlan({ ...planDefaults(chain.client), ...storedAddress(), spec })).planHash;
     assert.equal(await hashOf(reordered(storedAddress().spec)), plan.planHash);
     assert.notEqual(
       await hashOf(
@@ -474,6 +457,6 @@ describe('split execution dependencies on a private chain', () => {
       'stale-spec',
     );
     assert.equal(await nonce(deployerA), 0);
-    assert.deepEqual(await journalOf(ws.journalFile), []);
+    assert.deepEqual(await readJournal(ws.journalFile), []);
   });
 });

@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
 import { concatHex, keccak256 } from 'viem';
 import { normalizeArtifact } from '../src/artifacts.ts';
@@ -18,12 +15,13 @@ import {
 } from '../src/state/index.ts';
 import { verifyResource } from '../src/verification/index.ts';
 import { deployerA, fixture, owner, startAnvil } from './execution/chain.ts';
-
-const planPolicy = {
-  signers: { deployers: [deployerA.address], owner: owner.address },
-  maxSpendWei: '100000000000000000000',
-};
 import { holderArtifact, registryArtifact } from './execution/contracts.ts';
+import {
+  applyDefaults,
+  findResource,
+  planDefaults,
+  workspace as tempWorkspace,
+} from './harness.ts';
 import { state as interfaceState } from './interface-fixtures.ts';
 
 const GENESIS = `0x${'aa'.repeat(32)}`;
@@ -578,13 +576,12 @@ test('recording a rebuilt artifact keeps deployment provenance and appends an ar
 });
 
 test('state files without artifact revisions stay valid, and malformed revisions are rejected', async () => {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-revisions-'));
+  const { stateFile, cleanup } = await tempWorkspace('etherplan-revisions-');
   try {
-    const file = path.join(directory, 'state.json');
-    await writeStateAtomic(file, interfaceState);
-    assert.deepEqual(await readState(file), interfaceState);
+    await writeStateAtomic(stateFile, interfaceState);
+    assert.deepEqual(await readState(stateFile), interfaceState);
   } finally {
-    await rm(directory, { recursive: true, force: true });
+    await cleanup();
   }
   const revision = {
     artifactHash: `0x${'01'.repeat(32)}`,
@@ -723,7 +720,7 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract an
 describe('artifact drift on a private chain', () => {
   let chain;
   let baseline;
-  const directories = [];
+  const cleanups = [];
   const rebuiltHolder = rebuild(holderArtifact, `0x${'5a'.repeat(32)}`);
   const rebuiltRegistry = rebuild(registryArtifact, `0x${'5b'.repeat(32)}`);
   const nonces = () =>
@@ -741,25 +738,14 @@ describe('artifact drift on a private chain', () => {
   }
 
   async function workspace(state = baseline) {
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-drift-'));
-    directories.push(directory);
-    const files = {
-      stateFile: path.join(directory, 'state.json'),
-      journalFile: path.join(directory, 'journal.jsonl'),
-    };
+    const files = await tempWorkspace('etherplan-drift-');
+    cleanups.push(files.cleanup);
     if (state) await writeStateAtomic(files.stateFile, state);
     return files;
   }
 
   const apply = (input, files, extra = {}) =>
-    applyPlan({
-      ...input,
-      client: chain.client,
-      signers: { deployer: [deployerA], owner },
-      ...files,
-      pollIntervalMs: 20,
-      ...extra,
-    });
+    applyPlan({ ...applyDefaults(chain.client, files, { owner: true }), ...input, ...extra });
 
   async function rejectsWith(promise, code, actionId) {
     await assert.rejects(promise, (error) => {
@@ -779,7 +765,10 @@ describe('artifact drift on a private chain', () => {
     const input = fixture();
     const files = await workspace(null);
     const result = await apply(
-      { ...input, plan: await createPlan({ ...input, client: chain.client, ...planPolicy }) },
+      {
+        ...input,
+        plan: await createPlan({ ...planDefaults(chain.client, { owner: true }), ...input }),
+      },
       files,
     );
     assert.equal(result.status, 'applied');
@@ -787,18 +776,15 @@ describe('artifact drift on a private chain', () => {
   });
   after(async () => {
     await chain?.stop();
-    await Promise.all(
-      directories.map((directory) => rm(directory, { recursive: true, force: true })),
-    );
+    await Promise.all(cleanups.map((cleanup) => cleanup()));
   });
 
   test('B1: a rebuilt artifact reuses an unchanged deployment and rebaselines state without a transaction', async () => {
     const input = rebuiltInput();
     const plan = await createPlan({
+      ...planDefaults(chain.client, { owner: true }),
       ...input,
-      client: chain.client,
       state: baseline,
-      ...planPolicy,
     });
     assert.ok(plan.resources.every((resource) => resource.action === 'reuse'));
     assert.deepEqual(
@@ -822,13 +808,10 @@ describe('artifact drift on a private chain', () => {
     assert.equal(result.status, 'applied');
     assert.equal(result.transactionsSigned, 0);
     assert.ok(result.resources.every((resource) => resource.outcome === 'reused'));
-    assert.deepEqual(
-      result.resources.find((resource) => resource.id === 'contract:alpha').artifactDrift,
-      {
-        previousArtifactHash: holderArtifact.artifactHash,
-        artifactHash: rebuiltHolder.artifactHash,
-      },
-    );
+    assert.deepEqual(findResource(result, 'contract:alpha').artifactDrift, {
+      previousArtifactHash: holderArtifact.artifactHash,
+      artifactHash: rebuiltHolder.artifactHash,
+    });
     assert.deepEqual(await nonces(), before);
 
     const state = await readState(files.stateFile);
@@ -864,10 +847,9 @@ describe('artifact drift on a private chain', () => {
       1,
     );
     const replanned = await createPlan({
+      ...planDefaults(chain.client, { owner: true }),
       ...input,
-      client: chain.client,
       state: await readState(files.stateFile),
-      ...planPolicy,
     });
     assert.ok(
       replanned.resources.every(
@@ -881,10 +863,9 @@ describe('artifact drift on a private chain', () => {
   test('apply rejects accepted drift when the artifact, saved state, or live code changes after planning', async () => {
     const input = rebuiltInput();
     const plan = await createPlan({
+      ...planDefaults(chain.client, { owner: true }),
       ...input,
-      client: chain.client,
       state: baseline,
-      ...planPolicy,
     });
     const before = await nonces();
 
@@ -927,15 +908,11 @@ describe('artifact drift on a private chain', () => {
     rejectedState.resources['contract:alpha'].codeHash = moved;
     delete rejectedState.resources['contract:alpha'].creationProof;
     const blocked = await createPlan({
+      ...planDefaults(chain.client, { owner: true }),
       ...input,
-      client: chain.client,
       state: rejectedState,
-      ...planPolicy,
     });
-    assert.equal(
-      blocked.resources.find((resource) => resource.id === 'contract:alpha').action,
-      'conflict',
-    );
+    assert.equal(findResource(blocked, 'contract:alpha').action, 'conflict');
     const forged = rehash({
       ...blocked,
       resources: blocked.resources.map((resource) =>
