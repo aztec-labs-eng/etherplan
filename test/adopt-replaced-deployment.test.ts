@@ -208,7 +208,9 @@ test('a contract adopted at the address that a replaced deployment held verifies
   assert.equal(entry(again, 'contract:holder').observation.stateComparison.replacement, false);
 });
 
-test('a contract retired from the root and adopted again at its address verifies by its code hash', async () => {
+// Retirement removes the record, so this path worked before the fix. The first test reaches the same result
+// with the replacing deployment's record still in state.
+test('an adoption at the address of a retired contract, with no saved record, verifies by its code hash', async () => {
   const first = holderAddress(await apply(deployed(FIRST_SALT)));
   await apply(null);
   assert.equal((await readState(stateFile())).resources['contract:holder'], undefined);
