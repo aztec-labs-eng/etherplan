@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const project = fileURLToPath(new URL('../..', import.meta.url));
 const spec = path.join(project, 'test/fixtures/parallel-lab.json');
@@ -31,7 +31,7 @@ test('CLI plans and applies parallel deployers through a signer module with loca
       encoding: 'utf8',
       env: {
         ...process.env,
-        ETH_RPC_URL: anvil.rpcUrl,
+        ETH_RPC_URL: anvil.url,
         TEST_DEPLOYER_KEYS: keys.join(','),
         DEPLOYER_PRIVATE_KEY: '',
         DEPLOYER_PRIVATE_KEYS: '',
@@ -78,7 +78,7 @@ test('CLI plans and applies parallel deployers through a signer module with loca
     assert.equal(BigInt(await anvil.rpc('eth_getTransactionCount', [addresses[1], 'latest'])), 1n);
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 });
 
@@ -101,7 +101,7 @@ test('owner-role deployment with no calls works through a signer module in plan 
         input,
         env: {
           ...process.env,
-          ETH_RPC_URL: anvil.rpcUrl,
+          ETH_RPC_URL: anvil.url,
           TEST_DEPLOYER_KEYS: keys[0],
           TEST_OWNER_KEY: keys[1],
           DEPLOYER_PRIVATE_KEY: '',
@@ -143,6 +143,6 @@ test('owner-role deployment with no calls works through a signer module in plan 
     assert.equal(BigInt(await anvil.rpc('eth_getTransactionCount', [addresses[1], 'latest'])), 1n);
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 });

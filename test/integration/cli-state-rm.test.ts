@@ -5,8 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { TEST_KEYS } from '../execution/chain.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const owner = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
@@ -25,7 +24,7 @@ function runCli(args, signed = false) {
     encoding: 'utf8',
     env: {
       ...process.env,
-      ETH_RPC_URL: anvil.rpcUrl,
+      ETH_RPC_URL: anvil.url,
       ...(signed ? { DEPLOYER_PRIVATE_KEYS: TEST_KEYS[0] } : {}),
     },
   });
@@ -81,7 +80,7 @@ resource "contract" "item" {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('state rm lets a module root drop a module it no longer calls, and the root then plans reuse', async () => {

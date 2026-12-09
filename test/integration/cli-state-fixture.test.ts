@@ -7,7 +7,7 @@ import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
 import { privateKeyToAccount } from 'viem/accounts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
@@ -29,7 +29,7 @@ function runVerify(specFile) {
   return spawnSync(process.execPath, ['dist/cli.js', 'verify', '--fixture', specFile], {
     cwd: projectDirectory,
     encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
+    env: { ...process.env, ETH_RPC_URL: anvil.url },
   });
 }
 
@@ -37,7 +37,7 @@ function runCli(arguments_) {
   return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
     cwd: projectDirectory,
     encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
+    env: { ...process.env, ETH_RPC_URL: anvil.url },
   });
 }
 
@@ -59,7 +59,7 @@ function runImport(specFile, stateFile, transactionHash) {
     {
       cwd: projectDirectory,
       encoding: 'utf8',
-      env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
+      env: { ...process.env, ETH_RPC_URL: anvil.url },
     },
   );
 }
@@ -112,8 +112,8 @@ async function saveSpec(name, spec) {
 
 before(async () => {
   anvil = await startAnvil();
-  publicClient = createPublicClient({ transport: http(anvil.rpcUrl) });
-  walletClient = createWalletClient({ account: owner, transport: http(anvil.rpcUrl) });
+  publicClient = createPublicClient({ transport: http(anvil.url) });
+  walletClient = createWalletClient({ account: owner, transport: http(anvil.url) });
   artifact = JSON.parse(await readFile(artifactFile, 'utf8'));
   directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-acceptance-'));
   creationHash = await walletClient.deployContract({
@@ -128,7 +128,7 @@ before(async () => {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('verify proves an imported immutable and rejects the wrong immutable value', async () => {

@@ -8,7 +8,7 @@ import { privateKeyToAccount } from 'viem/accounts';
 import { hashJson } from '../../src/identity.ts';
 import { loadSpec } from '../../src/input/project.ts';
 import { workspace } from '../harness.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const fixtureFile = path.join(root, 'test/fixtures/state-fixture.json');
@@ -176,7 +176,7 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
         ws.stateFile,
         ...planArgs,
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(good.status, 0, good.stderr);
     const plan = JSON.parse(good.stdout);
@@ -187,7 +187,7 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
     await save(ws);
     const invalid = cli(
       ['plan', '--json', '--fixture', ws.specFile, '--state', ws.stateFile],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /BENEFICIARY_TYPO.*no ABI function/);
@@ -210,7 +210,7 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
         '--journal',
         ws.journalFile,
       ],
-      anvil.rpcUrl,
+      anvil.url,
       true,
     );
     assert.equal(rejected.status, 1);
@@ -220,7 +220,7 @@ test('fresh CREATE2 getter error blocks plan and apply before signing or broadca
     assert.doesNotMatch(journal, /"phase":"signed"|"phase":"broadcast"/);
   } finally {
     await ws.cleanup();
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 });
 
@@ -240,7 +240,7 @@ test('an already satisfied call still rejects a misspelled write method', async 
         ws.stateFile,
         ...planArgs,
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(planned.status, 0, planned.stderr);
     const applied = cli(
@@ -255,13 +255,13 @@ test('an already satisfied call still rejects a misspelled write method', async 
         '--journal',
         ws.journalFile,
       ],
-      anvil.rpcUrl,
+      anvil.url,
       true,
     );
     assert.equal(applied.status, 0, applied.stderr);
     const satisfied = cli(
       ['plan', '--json', '--fixture', ws.specFile, '--state', ws.stateFile, ...planArgs],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(satisfied.status, 0, satisfied.stderr);
     assert.equal(JSON.parse(satisfied.stdout).resources.at(-1).action, 'reuse');
@@ -271,13 +271,13 @@ test('an already satisfied call still rejects a misspelled write method', async 
     await save(ws);
     const invalid = cli(
       ['plan', '--json', '--fixture', ws.specFile, '--state', ws.stateFile],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(invalid.status, 1);
     assert.match(invalid.stderr, /call:bind method setBnding.*no ABI function/);
     assert.equal(await anvil.rpc('eth_getTransactionCount', [signer, 'latest']), nonce);
   } finally {
     await ws.cleanup();
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 });

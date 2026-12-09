@@ -6,7 +6,7 @@ import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/parallel-lab.json');
@@ -57,7 +57,7 @@ async function runScenario(parallel) {
         '100000000000000000000',
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
     const scheduled = runCli(
@@ -71,7 +71,7 @@ async function runScenario(parallel) {
         parallel ? [primary, secondary].join(',') : primary,
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(scheduled.status, 0, `${scheduled.stderr}\n${scheduled.stdout}`);
     const started = performance.now();
@@ -89,7 +89,7 @@ async function runScenario(parallel) {
         journalFile,
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
       true,
     );
     const elapsedMs = performance.now() - started;
@@ -115,7 +115,7 @@ async function runScenario(parallel) {
     };
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 }
 

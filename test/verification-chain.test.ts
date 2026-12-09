@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from 'node:child_process';
+import { spawnSync } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
-import net from 'node:net';
 import path from 'node:path';
 import test, { after, before } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import {
   concatHex,
-  createPublicClient,
   createWalletClient,
   encodeDeployData,
   encodeFunctionData,
@@ -23,6 +21,7 @@ import {
   verifyCreation,
   verifyResource,
 } from '../src/verification/index.ts';
+import { ANVIL, startAnvil } from './execution/chain.ts';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const fixture = JSON.parse(
@@ -34,7 +33,6 @@ const artifacts = Object.fromEntries(
     normalizeArtifact({ ...fixture.contracts[name], ast: fixture.ast }, name),
   ]),
 );
-const ANVIL = process.env.ETHERPLAN_ANVIL ?? 'anvil';
 const available = spawnSync(ANVIL, ['--version'], { stdio: 'ignore' }).status === 0;
 const skip = available ? false : `${ANVIL} is not installed`;
 const DEV_KEY = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
@@ -50,17 +48,6 @@ const DOUBLER = `${fixture.sourceName}:Doubler`;
 let anvil;
 let client;
 let wallet;
-
-async function freePort() {
-  return new Promise((resolve, reject) => {
-    const server = net.createServer();
-    server.once('error', reject);
-    server.listen(0, '127.0.0.1', () => {
-      const { port } = server.address();
-      server.close(() => resolve(port));
-    });
-  });
-}
 
 async function send(request) {
   const hash = await wallet.sendTransaction({ ...request, chain: null });
@@ -107,25 +94,15 @@ async function deploy(resource) {
 
 before(async () => {
   if (!available) return;
-  const port = await freePort();
-  anvil = spawn(ANVIL, ['--port', String(port), '--silent'], { stdio: 'ignore' });
-  const url = `http://127.0.0.1:${port}`;
-  client = createPublicClient({ transport: http(url) });
-  wallet = createWalletClient({ account: privateKeyToAccount(DEV_KEY), transport: http(url) });
-  for (let attempt = 0; attempt < 100; attempt++) {
-    try {
-      await client.getChainId();
-      return;
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-  }
-  throw new Error(`${ANVIL} did not start.`);
+  anvil = await startAnvil();
+  client = anvil.client;
+  wallet = createWalletClient({
+    account: privateKeyToAccount(DEV_KEY),
+    transport: http(anvil.url),
+  });
 });
 
-after(() => {
-  anvil?.kill();
-});
+after(async () => anvil?.stop());
 
 test(
   'a CREATE2 proxy deployment is verified by simulation and by its transaction',

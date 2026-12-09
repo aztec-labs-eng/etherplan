@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { findResource } from '../harness.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
@@ -26,7 +26,7 @@ function runCli(arguments_, signed = false, input) {
     input,
     env: {
       ...process.env,
-      ETH_RPC_URL: anvil.rpcUrl,
+      ETH_RPC_URL: anvil.url,
       ...(signed ? { DEPLOYER_PRIVATE_KEYS: ownerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
     },
   });
@@ -44,7 +44,7 @@ before(async () => {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('apply deploys and binds once, writes durable state, and reruns without a transaction', async () => {

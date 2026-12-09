@@ -20,6 +20,8 @@ export const TEST_KEYS = KEYS;
 export const accounts = KEYS.map((key) => privateKeyToAccount(key));
 export const [deployerA, deployerB, spare, owner, outsider] = accounts;
 export const ZERO = '0x0000000000000000000000000000000000000000';
+// The Anvil binary the chain tests start. Set ETHERPLAN_ANVIL to use another build.
+export const ANVIL = process.env.ETHERPLAN_ANVIL ?? 'anvil';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -35,7 +37,8 @@ function freePort() {
   });
 }
 
-// Starts a private Anvil on an ephemeral port. It never uses the shared test chain.
+// Starts a private Anvil on an ephemeral port. It never uses the shared test chain. `url` is its RPC URL
+// for a CLI or another client, and `rpc` sends a raw JSON-RPC request.
 export async function startAnvil(args = []) {
   const port = await freePort();
   const coordinationRoot = await mkdtemp(path.join(os.tmpdir(), 'etherplan-test-signers-'));
@@ -45,7 +48,7 @@ export async function startAnvil(args = []) {
   const timestamp = args.includes('--timestamp')
     ? []
     : ['--timestamp', String(1_700_000_000 + randomInt(1_000_000_000))];
-  const child = spawn('anvil', ['--port', String(port), '--silent', ...timestamp, ...args], {
+  const child = spawn(ANVIL, ['--port', String(port), '--silent', ...timestamp, ...args], {
     stdio: 'ignore',
   });
   const url = `http://127.0.0.1:${port}`;

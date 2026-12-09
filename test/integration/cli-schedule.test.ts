@@ -6,7 +6,7 @@ import path from 'node:path';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { hashJson } from '../../src/identity.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const primary = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
@@ -44,11 +44,11 @@ function runCli(...arguments_) {
 
 before(async () => {
   anvil = await startAnvil();
-  rpcUrl = anvil.rpcUrl;
+  rpcUrl = anvil.url;
 });
 
 after(async () => {
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('schedule defaults to the primary deployer and uses both only with --parallel', () => {

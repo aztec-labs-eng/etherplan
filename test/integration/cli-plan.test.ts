@@ -6,7 +6,7 @@ import { spawnSync } from '../project-cli.mjs';
 import { after, before, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { keccak256, toHex } from 'viem';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { startAnvil } from '../execution/chain.ts';
 
 const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const planArgs = [
@@ -44,11 +44,11 @@ function runCli(...arguments_) {
 
 before(async () => {
   anvil = await startAnvil();
-  ({ rpc, rpcUrl } = anvil);
+  ({ rpc, url: rpcUrl } = anvil);
 });
 
 after(async () => {
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('plan is read-only, complete, and deterministic at one observation block', async () => {
