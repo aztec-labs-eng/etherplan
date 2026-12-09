@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { hashJson } from '../../src/identity.ts';
 import { loadSpec } from '../../src/input/project.ts';
+import { projectDirectory as root, runCli } from '../cli.ts';
 import { workspace } from '../harness.ts';
 import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const root = fileURLToPath(new URL('../..', import.meta.url));
 const fixtureFile = path.join(root, 'test/fixtures/state-fixture.json');
 const artifactFile = path.join(root, 'test/fixtures/StateFixture.json');
 const [key] = TEST_KEYS;
@@ -23,19 +21,8 @@ const planArgs = [
   '100000000000000000000',
 ];
 
-function cli(args, rpcUrl = '', signed = false) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      DEPLOYER_PRIVATE_KEYS: signed ? key : '',
-      DEPLOYER_PRIVATE_KEY: '',
-      OWNER_PRIVATE_KEY: signed ? key : '',
-    },
-  });
-}
+const cli = (args, rpcUrl = '', signed = false) =>
+  runCli(args, { rpcUrl, ...(signed ? { deployerKeys: [key], ownerKey: key } : {}) });
 
 // A workspace holding a copy of the state fixture spec that names its artifact by absolute path.
 async function specWorkspace() {

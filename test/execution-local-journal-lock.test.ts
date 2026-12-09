@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from './project-cli.mjs';
+import { spawn } from './project-cli.mjs';
 import { copyFile, link, mkdtemp, readFile, symlink, unlink, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -9,6 +9,7 @@ import { defaultJournalFile } from '../src/cli/commands/apply.ts';
 import { openJournal } from '../src/execution/journal.ts';
 import { acquireLock, localJournalLockFile } from '../src/execution/lock.ts';
 import { createPlan } from '../src/planning/index.ts';
+import { projectDirectory, runCli } from './cli.ts';
 import { accounts, fixture, startAnvil, TEST_KEYS } from './execution/chain.ts';
 import { planDefaults, snapshotEachTest } from './harness.ts';
 
@@ -18,7 +19,6 @@ const childFile = fileURLToPath(
 const lockRaceChildFile = fileURLToPath(
   new URL('./execution/local-lock-race-child.ts', import.meta.url),
 );
-const projectDirectory = fileURLToPath(new URL('..', import.meta.url));
 let chain;
 
 before(async () => {
@@ -258,11 +258,9 @@ test('CLI defaults derive separate journals from two state filenames in one dire
     spec.contracts[0].id = label;
     spec.contracts[0].salt = `0x${String(index + 1).repeat(64)}`;
     await writeFile(specFile, JSON.stringify(spec));
-    const env = { ...process.env, ETH_RPC_URL: chain.url, DEPLOYER_PRIVATE_KEYS: TEST_KEYS[0] };
-    const plan = spawnSync(
-      process.execPath,
+    const options = { rpcUrl: chain.url, deployerKeys: [TEST_KEYS[0]] };
+    const plan = runCli(
       [
-        'dist/cli.js',
         'plan',
         '--fixture',
         specFile,
@@ -275,23 +273,12 @@ test('CLI defaults derive separate journals from two state filenames in one dire
         '--max-spend-wei',
         '100000000000000000000',
       ],
-      { cwd: projectDirectory, encoding: 'utf8', env },
+      options,
     );
     assert.equal(plan.status, 0, `${plan.stdout}\n${plan.stderr}`);
-    const applied = spawnSync(
-      process.execPath,
-      [
-        'dist/cli.js',
-        'apply',
-        '--json',
-        '--fixture',
-        specFile,
-        '--plan',
-        planFile,
-        '--state',
-        stateFile,
-      ],
-      { cwd: projectDirectory, encoding: 'utf8', env },
+    const applied = runCli(
+      ['apply', '--json', '--fixture', specFile, '--plan', planFile, '--state', stateFile],
+      options,
     );
     assert.equal(applied.status, 0, `${applied.stdout}\n${applied.stderr}`);
     const journalFile = defaultJournalFile(stateFile);

@@ -2,13 +2,11 @@ import assert from 'node:assert/strict';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { spawnSync } from '../project-cli.mjs';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { keccak256, toHex } from 'viem';
+import { runCli } from '../cli.ts';
 import { accounts, startAnvil } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const deployer = accounts[0].address.toLowerCase();
 const planArgs = ['--deployers', deployer, '--max-spend-wei', '100000000000000000000'];
 let anvil;
@@ -30,12 +28,8 @@ function canonicalJson(value) {
     .join(',')}}`;
 }
 
-function runCli(...arguments_) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: rpcUrl },
-  });
+function cli(...arguments_) {
+  return runCli(arguments_, { rpcUrl });
 }
 
 before(async () => {
@@ -50,14 +44,14 @@ after(async () => {
 test('plan is read-only, complete, and deterministic at one observation block', async () => {
   const blockBefore = await rpc('eth_blockNumber');
   const nonceBefore = await rpc('eth_getTransactionCount', [deployer, 'latest']);
-  const first = runCli(
+  const first = cli(
     'plan',
     '--json',
     '--fixture',
     'test/fixtures/minimal-create2.json',
     ...planArgs,
   );
-  const second = runCli(
+  const second = cli(
     'plan',
     '--json',
     '--fixture',
@@ -97,7 +91,7 @@ test('plan is read-only, complete, and deterministic at one observation block', 
 });
 
 test('plan fails closed on the wrong chain', () => {
-  const result = runCli('plan', '--json', '--fixture', 'test/fixtures/minimal-wrong-chain.json');
+  const result = cli('plan', '--json', '--fixture', 'test/fixtures/minimal-wrong-chain.json');
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /chain 31337.*requires 1/i);
@@ -110,7 +104,7 @@ test('plan fails closed when the canonical CREATE2 proxy has wrong code', async 
   try {
     await rpc('anvil_setCode', [factory, '0x6000']);
     assert.equal(await rpc('eth_getCode', [factory, 'latest']), '0x6000');
-    const result = runCli('plan', '--json', '--fixture', 'test/fixtures/minimal-create2.json');
+    const result = cli('plan', '--json', '--fixture', 'test/fixtures/minimal-create2.json');
     assert.equal(result.status, 1);
     assert.match(result.stderr, /factory|CREATE2|proxy/i);
     assert.equal(result.stdout, '');
@@ -120,7 +114,7 @@ test('plan fails closed when the canonical CREATE2 proxy has wrong code', async 
 });
 
 test('plan reports an absent external and blocks its dependent contract', () => {
-  const result = runCli('plan', '--fixture', 'test/fixtures/minimal-absent-external.json');
+  const result = cli('plan', '--fixture', 'test/fixtures/minimal-absent-external.json');
   const report = `${result.stdout}\n${result.stderr}`;
 
   assert.equal(result.status, 1);
@@ -136,7 +130,7 @@ test('readable plans retain the same saved plan as explicit JSON output', async 
   const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-readable-plan-'));
   const file = path.join(directory, 'plan.json');
   try {
-    const human = runCli(
+    const human = cli(
       'plan',
       '--fixture',
       'test/fixtures/minimal-create2.json',
@@ -149,7 +143,7 @@ test('readable plans retain the same saved plan as explicit JSON output', async 
     assert.match(human.stdout, /Plan complete: 1 deployment/);
     assert.ok(human.stdout.includes(`Full plan saved to ${file}`));
     assert.doesNotMatch(human.stdout, /"resources"|"data"/);
-    const raw = runCli(
+    const raw = cli(
       'plan',
       '--json',
       '--fixture',

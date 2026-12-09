@@ -1,13 +1,11 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { projectDirectory as project, runCli, succeeded } from '../cli.ts';
 import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const project = fileURLToPath(new URL('../..', import.meta.url));
 const spec = path.join(project, 'test/fixtures/parallel-lab.json');
 const moduleFile = path.join(project, 'test/fixtures/multi-signer-module.ts');
 const keys = TEST_KEYS.slice(0, 2);
@@ -20,18 +18,7 @@ test('CLI plans and applies parallel deployers through a signer module with loca
   const stateFile = path.join(directory, 'state.json');
   const journalFile = path.join(directory, 'journal.jsonl');
   function cli(...args) {
-    return spawnSync(process.execPath, [path.join(project, 'dist/cli.js'), ...args], {
-      cwd: project,
-      encoding: 'utf8',
-      env: {
-        ...process.env,
-        ETH_RPC_URL: anvil.url,
-        TEST_DEPLOYER_KEYS: keys.join(','),
-        DEPLOYER_PRIVATE_KEY: '',
-        DEPLOYER_PRIVATE_KEYS: '',
-        OWNER_PRIVATE_KEY: '',
-      },
-    });
+    return runCli(args, { rpcUrl: anvil.url, env: { TEST_DEPLOYER_KEYS: keys.join(',') } });
   }
   try {
     const planned = cli(
@@ -49,8 +36,7 @@ test('CLI plans and applies parallel deployers through a signer module with loca
       '--max-spend-wei',
       '100000000000000000000',
     );
-    assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
-    assert.deepEqual(JSON.parse(planned.stdout).signers.deployers, addresses);
+    assert.deepEqual(succeeded(planned).signers.deployers, addresses);
     const applied = cli(
       'apply',
       '--json',
@@ -66,8 +52,7 @@ test('CLI plans and applies parallel deployers through a signer module with loca
       moduleFile,
       '--parallel',
     );
-    assert.equal(applied.status, 0, `${applied.stderr}\n${applied.stdout}`);
-    assert.equal(JSON.parse(applied.stdout).transactionsSigned, 3);
+    assert.equal(succeeded(applied).transactionsSigned, 3);
     assert.equal(BigInt(await anvil.rpc('eth_getTransactionCount', [addresses[0], 'latest'])), 2n);
     assert.equal(BigInt(await anvil.rpc('eth_getTransactionCount', [addresses[1], 'latest'])), 1n);
   } finally {
@@ -89,19 +74,10 @@ test('owner-role deployment with no calls works through a signer module in plan 
       contract.artifact = path.join(project, 'test/fixtures/StateFixture.json');
     await writeFile(specFile, JSON.stringify(source));
     const cli = (args, input) =>
-      spawnSync(process.execPath, [path.join(project, 'dist/cli.js'), ...args], {
-        cwd: project,
-        encoding: 'utf8',
+      runCli(args, {
+        rpcUrl: anvil.url,
         input,
-        env: {
-          ...process.env,
-          ETH_RPC_URL: anvil.url,
-          TEST_DEPLOYER_KEYS: keys[0],
-          TEST_OWNER_KEY: keys[1],
-          DEPLOYER_PRIVATE_KEY: '',
-          DEPLOYER_PRIVATE_KEYS: '',
-          OWNER_PRIVATE_KEY: '',
-        },
+        env: { TEST_DEPLOYER_KEYS: keys[0], TEST_OWNER_KEY: keys[1] },
       });
     const planned = cli([
       'plan',
@@ -117,8 +93,7 @@ test('owner-role deployment with no calls works through a signer module in plan 
       '--max-spend-wei',
       '100000000000000000000',
     ]);
-    assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
-    assert.equal(JSON.parse(planned.stdout).signers.owner, addresses[1]);
+    assert.equal(succeeded(planned).signers.owner, addresses[1]);
     const applied = cli(
       [
         'apply',

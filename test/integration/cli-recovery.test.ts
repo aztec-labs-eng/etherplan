@@ -1,51 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from '../project-cli.mjs';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { projectDirectory, runCli, startCli } from '../cli.ts';
 import { readJournal, workspace } from '../harness.ts';
 import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
 const [ownerKey] = TEST_KEYS;
 const owner = accounts[0].address.toLowerCase();
 
-function runSync(arguments_, rpcUrl, signed = false) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      ...(signed ? { DEPLOYER_PRIVATE_KEYS: ownerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
-    },
-  });
-}
+const SIGNED = { deployerKeys: [ownerKey], ownerKey };
 
-function runAsync(arguments_, rpcUrl) {
-  const child = spawn(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      DEPLOYER_PRIVATE_KEYS: ownerKey,
-      OWNER_PRIVATE_KEY: ownerKey,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', (chunk) => {
-    stdout += chunk;
-  });
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk;
-  });
-  return { child, output: () => ({ stdout, stderr }) };
-}
+const runSync = (arguments_, rpcUrl, signed = false) =>
+  runCli(arguments_, { rpcUrl, ...(signed ? SIGNED : {}) });
+
+const runAsync = (arguments_, rpcUrl) => startCli(arguments_, { rpcUrl, ...SIGNED });
 
 async function waitForPhase(file, child, phase) {
   const deadline = Date.now() + 10_000;

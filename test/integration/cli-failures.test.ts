@@ -1,15 +1,13 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from '../project-cli.mjs';
 import { createServer } from 'node:http';
 import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
+import { projectDirectory, runCli, startCli, succeeded } from '../cli.ts';
 import { findResource, readJournal, workspace } from '../harness.ts';
 import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const sourceSpecFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
 const [ownerKey, deployerKey] = TEST_KEYS;
@@ -23,17 +21,10 @@ const planArgs = [
   '100000000000000000000',
 ];
 
-function runSync(arguments_, rpcUrl, signed = false) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      ...(signed ? { DEPLOYER_PRIVATE_KEYS: deployerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
-    },
-  });
-}
+const SIGNED = { deployerKeys: [deployerKey], ownerKey };
+
+const runSync = (arguments_, rpcUrl, signed = false) =>
+  runCli(arguments_, { rpcUrl, ...(signed ? SIGNED : {}) });
 
 // A workspace holding a copy of the state fixture spec that names its artifact by absolute path.
 async function specWorkspace(prefix) {
@@ -155,10 +146,8 @@ test('apply without a saved plan retries a transient receipt failure while plann
       );
       return true;
     });
-    const child = spawn(
-      process.execPath,
+    const { child, output } = startCli(
       [
-        'dist/cli.js',
         'apply',
         '--json',
         '--fixture',
@@ -170,22 +159,10 @@ test('apply without a saved plan retries a transient receipt failure while plann
         '--max-spend-wei',
         '100000000000000000000',
       ],
-      {
-        cwd: projectDirectory,
-        env: {
-          ...process.env,
-          ETH_RPC_URL: proxy.url,
-          DEPLOYER_PRIVATE_KEYS: deployerKey,
-          OWNER_PRIVATE_KEY: ownerKey,
-        },
-      },
+      { rpcUrl: proxy.url, ...SIGNED, input: 'yes\n' },
     );
-    let stdout = '';
-    let stderr = '';
-    child.stdout.on('data', (chunk) => (stdout += chunk));
-    child.stderr.on('data', (chunk) => (stderr += chunk));
-    child.stdin.end('yes\n');
     const status = await new Promise((resolve) => child.once('close', resolve));
+    const { stdout, stderr } = output();
     assert.equal(status, 0, `${stderr}\n${stdout}`);
     assert.equal(failures, 6);
     assert.equal(JSON.parse(stdout).transactionsSigned, 0);
@@ -427,8 +404,7 @@ test('CLI replans from a verified deployment in the journal after a later call f
       ],
       anvil.url,
     );
-    assert.equal(corrected.status, 0, `${corrected.stderr}\n${corrected.stdout}`);
-    const plan = JSON.parse(corrected.stdout);
+    const plan = succeeded(corrected);
     const contract = findResource(plan, 'contract:stateFixture');
     assert.equal(contract.action, 'reuse');
     assert.ok(contract.observation.creationProof);
@@ -448,8 +424,7 @@ test('CLI replans from a verified deployment in the journal after a later call f
       anvil.url,
       true,
     );
-    assert.equal(resumed.status, 0, `${resumed.stderr}\n${resumed.stdout}`);
-    assert.equal(JSON.parse(resumed.stdout).transactionsSigned, 0);
+    assert.equal(succeeded(resumed).transactionsSigned, 0);
     const state = JSON.parse(await readFile(ws.stateFile, 'utf8'));
     assert.equal(state.resources['contract:stateFixture'].provenance.kind, 'apply');
   } finally {
@@ -479,10 +454,8 @@ test('a consumed signed nonce keeps the first signature live on later runs', asy
     );
     assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
     gate = await signedGate(anvil.url);
-    const child = spawn(
-      process.execPath,
+    const { child } = startCli(
       [
-        'dist/cli.js',
         'apply',
         '--fixture',
         ws.specFile,
@@ -493,16 +466,7 @@ test('a consumed signed nonce keeps the first signature live on later runs', asy
         '--journal',
         ws.journalFile,
       ],
-      {
-        cwd: projectDirectory,
-        env: {
-          ...process.env,
-          ETH_RPC_URL: gate.url,
-          DEPLOYER_PRIVATE_KEYS: deployerKey,
-          OWNER_PRIVATE_KEY: ownerKey,
-        },
-        stdio: 'ignore',
-      },
+      { rpcUrl: gate.url, ...SIGNED },
     );
     await waitForSigned(ws.journalFile, child);
     assert.equal(child.kill('SIGKILL'), true);
