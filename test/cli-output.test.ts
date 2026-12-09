@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { runCli } from './cli.ts';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const hash = `0x${'11'.repeat(32)}`;
 const registry = '0x0000000000000000000000000000000000000001';
 const token = '0x0000000000000000000000000000000000000002';
@@ -33,11 +31,7 @@ const state = {
 };
 
 function cli(directory: string, ...args: string[]) {
-  return spawnSync(process.execPath, [path.join(root, 'dist/cli.js'), ...args], {
-    cwd: directory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: '' },
-  });
+  return runCli(args, { cwd: directory });
 }
 
 test('output reads validated local state without an RPC and prints JSON for all or one address', async () => {

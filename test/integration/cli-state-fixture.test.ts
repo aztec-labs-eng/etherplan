@@ -1,18 +1,15 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http } from 'viem';
-import { privateKeyToAccount } from 'viem/accounts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { projectDirectory, runCli, succeeded } from '../cli.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = privateKeyToAccount(ownerKey);
+const [ownerKey] = TEST_KEYS;
+const [owner] = accounts;
 const beneficiary = '0x0000000000000000000000000000000000000001';
 const wrongBeneficiary = '0x0000000000000000000000000000000000000002';
 const desiredBinding = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
@@ -25,43 +22,24 @@ let artifact;
 let address;
 let creationHash;
 
-function runVerify(specFile) {
-  return spawnSync(process.execPath, ['dist/cli.js', 'verify', '--fixture', specFile], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
-  });
-}
+const cli = (arguments_) => runCli(arguments_, { rpcUrl: anvil.url });
 
-function runCli(arguments_) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
-  });
+function runVerify(specFile) {
+  return cli(['verify', '--fixture', specFile]);
 }
 
 function runImport(specFile, stateFile, transactionHash) {
-  return spawnSync(
-    process.execPath,
-    [
-      'dist/cli.js',
-      'import',
-      '--fixture',
-      specFile,
-      '--id',
-      'contract:stateFixture',
-      '--state',
-      stateFile,
-      '--creation-tx',
-      transactionHash,
-    ],
-    {
-      cwd: projectDirectory,
-      encoding: 'utf8',
-      env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
-    },
-  );
+  return cli([
+    'import',
+    '--fixture',
+    specFile,
+    '--id',
+    'contract:stateFixture',
+    '--state',
+    stateFile,
+    '--creation-tx',
+    transactionHash,
+  ]);
 }
 
 function importedSpec(expectedBeneficiary, withBinding = false) {
@@ -112,8 +90,8 @@ async function saveSpec(name, spec) {
 
 before(async () => {
   anvil = await startAnvil();
-  publicClient = createPublicClient({ transport: http(anvil.rpcUrl) });
-  walletClient = createWalletClient({ account: owner, transport: http(anvil.rpcUrl) });
+  publicClient = createPublicClient({ transport: http(anvil.url) });
+  walletClient = createWalletClient({ account: owner, transport: http(anvil.url) });
   artifact = JSON.parse(await readFile(artifactFile, 'utf8'));
   directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-acceptance-'));
   creationHash = await walletClient.deployContract({
@@ -128,7 +106,7 @@ before(async () => {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('verify proves an imported immutable and rejects the wrong immutable value', async () => {
@@ -161,8 +139,7 @@ test('import rejects wrong immutable evidence and records a verified existing de
   await assert.rejects(access(wrongStateFile), /ENOENT/);
 
   const imported = runImport(correctFile, stateFile, creationHash);
-  assert.equal(imported.status, 0, `${imported.stderr}\n${imported.stdout}`);
-  const result = JSON.parse(imported.stdout);
+  const result = succeeded(imported);
   assert.equal(result.status, 'imported');
   assert.equal(result.id, 'contract:stateFixture');
   assert.equal(result.address.toLowerCase(), address.toLowerCase());
@@ -239,7 +216,7 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract; p
     stateFile,
   ];
 
-  const planned = runCli([
+  const planned = cli([
     'plan',
     '--json',
     '--fixture',
@@ -261,11 +238,11 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract; p
     /import --id contract:stateFixture --rebaseline/,
   );
 
-  const plain = runCli(importArguments);
+  const plain = cli(importArguments);
   assert.equal(plain.status, 1);
   assert.match(plain.stderr, /different artifact identity\. Use import --rebaseline/);
   const wrongFile = await saveSpec('rebuilt-wrong.json', rebuiltSpec(wrongBeneficiary));
-  const wrong = runCli([
+  const wrong = cli([
     'import',
     '--fixture',
     wrongFile,
@@ -278,20 +255,19 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract; p
   assert.equal(wrong.status, 1);
   assert.match(wrong.stderr, /conflict/);
   assert.deepEqual(JSON.parse(await readFile(stateFile, 'utf8')), before);
-  const missing = runCli([
+  const missing = cli([
     ...importArguments.slice(0, -1),
     path.join(directory, 'missing-state.json'),
     '--rebaseline',
   ]);
   assert.equal(missing.status, 1);
   assert.match(missing.stderr, /no state record to rebaseline/);
-  const misused = runCli(['verify', '--fixture', specFile, '--rebaseline']);
+  const misused = cli(['verify', '--fixture', specFile, '--rebaseline']);
   assert.equal(misused.status, 2);
   assert.match(misused.stderr, /--rebaseline is not an option for verify/);
 
-  const rebaselined = runCli([...importArguments, '--rebaseline']);
-  assert.equal(rebaselined.status, 0, `${rebaselined.stderr}\n${rebaselined.stdout}`);
-  const result = JSON.parse(rebaselined.stdout);
+  const rebaselined = cli([...importArguments, '--rebaseline']);
+  const result = succeeded(rebaselined);
   assert.equal(result.status, 'rebaselined');
   assert.equal(result.previousArtifactHash, prior.artifactHash);
   assert.notEqual(result.artifactHash, prior.artifactHash);
@@ -323,7 +299,7 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract; p
     assert.deepEqual(record[key], prior[key], key);
   }
 
-  const replanned = runCli([
+  const replanned = cli([
     'plan',
     '--json',
     '--fixture',
@@ -337,8 +313,7 @@ test('import --rebaseline accepts a rebuilt artifact for an imported contract; p
     '--max-spend-wei',
     '100000000000000000000',
   ]);
-  assert.equal(replanned.status, 0, `${replanned.stderr}\n${replanned.stdout}`);
-  const [reused] = JSON.parse(replanned.stdout).resources;
+  const [reused] = succeeded(replanned).resources;
   assert.equal(reused.action, 'reuse');
   assert.equal(reused.observation.stateComparison.artifactDrift, undefined);
 });

@@ -1,37 +1,27 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
 import { copyFile, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { runCli, succeeded } from '../cli.ts';
 import { labProject } from '../ethp-fixtures.ts';
 import { parseSpec } from '../../src/spec/index.ts';
 import { deriveSalt } from '../../src/spec/salt.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { findResource } from '../harness.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
+const [ownerKey] = TEST_KEYS;
+const owner = accounts[0].address;
 const maxSpend = '100000000000000000000';
 let anvil;
 let directory;
 
-function runCli(arguments_, signed = false, extraEnv = {}, cwd = directory) {
-  return spawnSync(process.execPath, [path.join(projectDirectory, 'dist/cli.js'), ...arguments_], {
+function cli(arguments_, signed = false, extraEnv = {}, cwd = directory) {
+  return runCli(arguments_, {
     cwd,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: anvil.rpcUrl,
-      ...(signed ? { DEPLOYER_PRIVATE_KEYS: ownerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
-      ...extraEnv,
-    },
+    rpcUrl: anvil.url,
+    env: extraEnv,
+    ...(signed ? { deployerKeys: [ownerKey], ownerKey } : {}),
   });
-}
-
-function succeeded(result) {
-  assert.equal(result.status, 0, `${result.stderr}\n${result.stdout}`);
-  return JSON.parse(result.stdout);
 }
 
 const file = (name) => path.join(directory, name);
@@ -48,18 +38,18 @@ before(async () => {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('the project compiles to its JSON lowering and plans its resources', async () => {
   assert.deepEqual(
-    succeeded(runCli(['compile'])),
+    succeeded(cli(['compile'])),
     parseSpec(JSON.parse(await readFile(file('lab.json'), 'utf8'))),
   );
-  succeeded(runCli(['validate']));
+  succeeded(cli(['validate']));
 
   const ethp = succeeded(
-    runCli([
+    cli([
       'plan',
       '--json',
       '--out',
@@ -90,7 +80,7 @@ test('the project compiles to its JSON lowering and plans its resources', async 
 test('editing .ethpvars after planning stops a saved-plan apply at stale-spec before signing', async () => {
   const planFile = file('stale-plan.json');
   succeeded(
-    runCli([
+    cli([
       'plan',
       '--json',
       '--out',
@@ -115,7 +105,7 @@ test('editing .ethpvars after planning stops a saved-plan apply at stale-spec be
   );
   try {
     const nonceBefore = await nonce();
-    const stale = runCli(['apply', '--plan', planFile, '--state', file('stale-state.json')], true);
+    const stale = cli(['apply', '--plan', planFile, '--state', file('stale-state.json')], true);
     assert.equal(stale.status, 1, stale.stdout);
     assert.match(
       `${stale.stdout}\n${stale.stderr}`,
@@ -131,15 +121,15 @@ test('plan bundles split files and saved-plan apply rejects an edit to a split f
   const main = await readFile(file('main.ethp'), 'utf8');
   const external = main.match(/\nresource "external" "create2Factory" \{[\s\S]*?\n\}\n?/);
   assert.ok(external);
-  const before = succeeded(runCli(['compile']));
+  const before = succeeded(cli(['compile']));
   const splitFile = file('externals.ethp');
   await writeFile(file('main.ethp'), main.replace(external[0], '\n'));
   await writeFile(splitFile, external[0]);
   try {
-    assert.deepEqual(succeeded(runCli(['compile'])), before);
+    assert.deepEqual(succeeded(cli(['compile'])), before);
     const planFile = file('split-plan.json');
     const plan = succeeded(
-      runCli([
+      cli([
         'plan',
         '--json',
         '--out',
@@ -163,7 +153,7 @@ test('plan bundles split files and saved-plan apply rejects an edit to a split f
       ),
     );
     const nonceBefore = await nonce();
-    const stale = runCli(['apply', '--plan', planFile, '--state', file('split-state.json')], true);
+    const stale = cli(['apply', '--plan', planFile, '--state', file('split-state.json')], true);
     assert.equal(stale.status, 1, stale.stdout);
     assert.match(
       `${stale.stdout}\n${stale.stderr}`,
@@ -196,7 +186,7 @@ command "apply" {
 }
 `,
   );
-  const planned = runCli(['plan', '--json', '--max-spend-wei', maxSpend]);
+  const planned = cli(['plan', '--json', '--max-spend-wei', maxSpend]);
   const plan = succeeded(planned);
   assert.match(
     planned.stderr,
@@ -205,7 +195,7 @@ command "apply" {
   assert.deepEqual(JSON.parse(await readFile(file('deploy/plan.json'), 'utf8')), plan);
 
   const nonceBefore = await nonce();
-  const appliedRun = runCli(['apply', '--json', '--plan', file('deploy/plan.json')], true);
+  const appliedRun = cli(['apply', '--json', '--plan', file('deploy/plan.json')], true);
   const applied = succeeded(appliedRun);
   assert.match(
     appliedRun.stderr,
@@ -238,12 +228,9 @@ command "apply" {
     );
   }
 
-  const verified = succeeded(runCli(['verify', '--json']));
+  const verified = succeeded(cli(['verify', '--json']));
   assert.equal(verified.status, 'verified');
-  assert.deepEqual(
-    verified.resources.find((resource) => resource.id === 'call:bind').action,
-    'reuse',
-  );
+  assert.deepEqual(findResource(verified, 'call:bind').action, 'reuse');
 });
 
 test('a workspace reads its vars overlay from main.ethp and keeps separate state', async () => {
@@ -270,7 +257,7 @@ resource "contract" "doubler" {
   await writeFile(path.join(project, 'main.blue.ethpvars'), `salt = "${blue}"\n`);
   const planFile = path.join(project, 'blue-plan.json');
   const write = ['--deployers', owner, '--max-spend-wei', maxSpend];
-  const run = (args, signed = false, env = {}) => runCli(args, signed, env, project);
+  const run = (args, signed = false, env = {}) => cli(args, signed, env, project);
   const planned = run(['plan', '--json', '--workspace', 'blue', '--out', planFile, ...write]);
   assert.deepEqual(
     succeeded(planned).resources.map((resource) => [resource.id, resource.action]),
@@ -323,15 +310,15 @@ test('salt = derive hashes the project mixer, and compile and plan pin the deriv
   assert.notEqual(derived, main);
   await writeFile(file('main.ethp'), `mixer = "etherplan/lab"\n\n${derived}`);
   try {
-    const compiled = succeeded(runCli(['compile']));
+    const compiled = succeeded(cli(['compile']));
     assert.equal(compiled.contracts.length, 5);
     for (const contract of compiled.contracts) {
       assert.equal(contract.salt, deriveSalt('etherplan/lab'));
       assert.deepEqual(contract.saltDerivation, { mixer: 'etherplan/lab' });
     }
-    succeeded(runCli(['validate']));
+    succeeded(cli(['validate']));
     const plan = succeeded(
-      runCli([
+      cli([
         'plan',
         '--json',
         '--workspace',
@@ -366,7 +353,7 @@ test('raising a generation replaces an unchanged contract and the contracts that
   );
   assert.notEqual(raised, derived);
   const plan = async () => {
-    const result = runCli([
+    const result = cli([
       'plan',
       '--json',
       '--workspace',
@@ -385,7 +372,7 @@ test('raising a generation replaces an unchanged contract and the contracts that
   };
   const apply = () =>
     succeeded(
-      runCli(
+      cli(
         ['apply', '--json', '--workspace', 'generation', '--plan', file('generation-plan.json')],
         true,
       ),

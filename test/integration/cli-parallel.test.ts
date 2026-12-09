@@ -1,36 +1,20 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { performance } from 'node:perf_hooks';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { projectDirectory, runCli, succeeded } from '../cli.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/parallel-lab.json');
-const primaryKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const secondaryKey = '0x59c6995e998f97a5a0044966f0945389dc9e86dae88c7a8412f4603b6b78690d';
-const primary = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
-const secondary = '0x70997970c51812dc3a010c7d01b50e0d17dc79c8';
+const [primaryKey, secondaryKey] = TEST_KEYS;
+const [primary, secondary] = accounts.map((account) => account.address.toLowerCase());
 
-function runCli(arguments_, rpcUrl, signed = false) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      ...(signed
-        ? {
-            DEPLOYER_PRIVATE_KEYS: `${primaryKey},${secondaryKey}`,
-            OWNER_PRIVATE_KEY: primaryKey,
-          }
-        : {}),
-    },
-  });
-}
+const SIGNED = { deployerKeys: [primaryKey, secondaryKey], ownerKey: primaryKey };
+
+const cli = (arguments_, rpcUrl, signed = false) =>
+  runCli(arguments_, { rpcUrl, ...(signed ? SIGNED : {}) });
 
 async function runScenario(parallel) {
   const anvil = await startAnvil(['--block-time', '1']);
@@ -41,7 +25,7 @@ async function runScenario(parallel) {
   const stateFile = path.join(directory, 'state.json');
   const journalFile = path.join(directory, 'journal.jsonl');
   try {
-    const planned = runCli(
+    const planned = cli(
       [
         'plan',
         '--json',
@@ -57,10 +41,10 @@ async function runScenario(parallel) {
         '100000000000000000000',
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
-    const scheduled = runCli(
+    const scheduled = cli(
       [
         'schedule',
         '--fixture',
@@ -71,11 +55,11 @@ async function runScenario(parallel) {
         parallel ? [primary, secondary].join(',') : primary,
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
     );
     assert.equal(scheduled.status, 0, `${scheduled.stderr}\n${scheduled.stdout}`);
     const started = performance.now();
-    const applied = runCli(
+    const applied = cli(
       [
         'apply',
         '--json',
@@ -89,12 +73,11 @@ async function runScenario(parallel) {
         journalFile,
         ...(parallel ? ['--parallel'] : []),
       ],
-      anvil.rpcUrl,
+      anvil.url,
       true,
     );
     const elapsedMs = performance.now() - started;
-    assert.equal(applied.status, 0, `${applied.stderr}\n${applied.stdout}`);
-    const result = JSON.parse(applied.stdout);
+    const result = succeeded(applied);
     const journal = (await readFile(journalFile, 'utf8'))
       .split('\n')
       .filter(Boolean)
@@ -115,7 +98,7 @@ async function runScenario(parallel) {
     };
   } finally {
     await rm(directory, { recursive: true, force: true });
-    await stopAnvil(anvil);
+    await anvil?.stop();
   }
 }
 

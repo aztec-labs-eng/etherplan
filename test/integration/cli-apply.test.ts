@@ -1,33 +1,28 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { access, copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { projectDirectory, runCli, succeeded } from '../cli.ts';
+import { findResource } from '../harness.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
 const artifactFile = path.join(projectDirectory, 'test/fixtures/StateFixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const [ownerKey] = TEST_KEYS;
+const owner = accounts[0].address.toLowerCase();
 let anvil;
 let directory;
 let planFile;
 let stateFile;
 let journalFile;
 
-function runCli(arguments_, signed = false, input) {
-  return spawnSync(process.execPath, [path.join(projectDirectory, 'dist/cli.js'), ...arguments_], {
+function cli(arguments_, signed = false, input) {
+  return runCli(arguments_, {
     cwd: directory,
-    encoding: 'utf8',
+    rpcUrl: anvil.url,
     input,
-    env: {
-      ...process.env,
-      ETH_RPC_URL: anvil.rpcUrl,
-      ...(signed ? { DEPLOYER_PRIVATE_KEYS: ownerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
-    },
+    ...(signed ? { deployerKeys: [ownerKey], ownerKey } : {}),
   });
 }
 
@@ -43,11 +38,11 @@ before(async () => {
 
 after(async () => {
   await rm(directory, { recursive: true, force: true });
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('apply deploys and binds once, writes durable state, and reruns without a transaction', async () => {
-  const preview = runCli([
+  const preview = cli([
     'plan',
     '--json',
     '--out',
@@ -64,7 +59,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   assert.equal(preview.status, 0, `${preview.stderr}\n${preview.stdout}`);
   await assert.rejects(access(planFile), { code: 'ENOENT' });
 
-  const planned = runCli([
+  const planned = cli([
     'plan',
     '--json',
     '--out',
@@ -88,7 +83,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   const recoveryPlanFile = path.join(directory, 'plans', `${plan.planHash}.json`);
 
   const nonceBefore = await anvil.rpc('eth_getTransactionCount', [owner, 'latest']);
-  const declined = runCli(
+  const declined = cli(
     [
       'apply',
       '--state',
@@ -112,7 +107,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   await assert.rejects(access(journalFile), { code: 'ENOENT' });
   await assert.rejects(access(recoveryPlanFile), { code: 'ENOENT' });
 
-  const closedInput = runCli(
+  const closedInput = cli(
     [
       'apply',
       '--state',
@@ -128,7 +123,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   assert.match(closedInput.stderr, /Apply cancelled/);
   assert.equal(await anvil.rpc('eth_getTransactionCount', [owner, 'latest']), nonceBefore);
 
-  const applied = runCli(
+  const applied = cli(
     [
       'apply',
       '--json',
@@ -182,7 +177,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   assert.equal(journal.filter((record) => record.phase === 'verified').length, 2);
   assert.doesNotMatch(journalText, new RegExp(ownerKey.slice(2), 'i'));
 
-  const rerun = runCli(
+  const rerun = cli(
     [
       'apply',
       '--json',
@@ -210,14 +205,14 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
     salt: `0x${'44'.repeat(32)}`,
   });
   await writeFile(path.join(directory, 'spec.json'), `${JSON.stringify(updatedSpec, null, 2)}\n`);
-  const stale = runCli(
+  const stale = cli(
     ['apply', '--json', '--plan', planFile, '--state', stateFile, '--journal', journalFile],
     true,
   );
   assert.equal(stale.status, 1);
   assert.match(stale.stderr, /stale-spec/);
 
-  const fresh = runCli(
+  const fresh = cli(
     [
       'apply',
       '--json',
@@ -231,8 +226,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
     true,
     'yes\n',
   );
-  assert.equal(fresh.status, 0, `${fresh.stderr}\n${fresh.stdout}`);
-  const freshResult = JSON.parse(fresh.stdout);
+  const freshResult = succeeded(fresh);
   assert.equal(freshResult.transactionsSigned, 1);
   assert.match(fresh.stderr, /contract:secondFixture/);
   assert.doesNotMatch(fresh.stderr, new RegExp(plan.planHash));
@@ -248,7 +242,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   );
   assert.equal(JSON.parse(await readFile(planFile, 'utf8')).planHash, plan.planHash);
 
-  const human = runCli(
+  const human = cli(
     [
       'apply',
       '--plan',
@@ -266,7 +260,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   assert.match(human.stdout, /Apply complete! .*verified\./);
   assert.doesNotMatch(human.stdout, /"resources"|"planHash"/);
 
-  const quietHuman = runCli(
+  const quietHuman = cli(
     [
       'apply',
       '--plan',
@@ -284,7 +278,7 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   assert.match(quietHuman.stdout, /Apply complete! .*verified\./);
   assert.doesNotMatch(quietHuman.stdout, /Applying plan|Apply lock acquired/);
 
-  const verification = runCli(['verify', '--state', stateFile]);
+  const verification = cli(['verify', '--state', stateFile]);
   assert.equal(verification.status, 0, `${verification.stderr}\n${verification.stdout}`);
   assert.match(verification.stdout, /Verifying 3 resources on chain 31337/);
   assert.match(verification.stdout, /contract:stateFixture: checking/);
@@ -295,9 +289,8 @@ test('apply deploys and binds once, writes durable state, and reruns without a t
   );
   assert.doesNotMatch(verification.stdout, /"resources"/);
 
-  const verified = runCli(['verify', '--json', '--state', stateFile]);
-  assert.equal(verified.status, 0, `${verified.stderr}\n${verified.stdout}`);
-  assert.equal(JSON.parse(verified.stdout).status, 'verified');
+  const verified = cli(['verify', '--json', '--state', stateFile]);
+  assert.equal(succeeded(verified).status, 'verified');
 });
 
 test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined without a transaction', async () => {
@@ -309,7 +302,7 @@ test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined wi
   raw.metadata.settings.remappings = ['forge-std/=lib/forge-std/src/'];
   await writeFile(path.join(directory, 'StateFixture.json'), JSON.stringify(raw));
 
-  const planned = runCli([
+  const planned = cli([
     'plan',
     '--json',
     '--out',
@@ -323,18 +316,17 @@ test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined wi
     '--max-spend-wei',
     '100000000000000000000',
   ]);
-  assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
-  const plan = JSON.parse(planned.stdout);
+  const plan = succeeded(planned);
   assert.ok(plan.resources.every((resource) => resource.action === 'reuse'));
-  const drift = plan.resources.find((resource) => resource.id === 'contract:stateFixture')
-    .observation.stateComparison.artifactDrift;
+  const drift = findResource(plan, 'contract:stateFixture').observation.stateComparison
+    .artifactDrift;
   assert.equal(drift.accepted, true);
   assert.equal(drift.previousArtifactHash, prior.artifactHash);
   assert.equal(drift.artifactHash, plan.artifactHashes['contract:stateFixture']);
   assert.notEqual(drift.artifactHash, drift.previousArtifactHash);
 
   const nonceBefore = await anvil.rpc('eth_getTransactionCount', [owner, 'latest']);
-  const applied = runCli(
+  const applied = cli(
     ['apply', '--json', '--plan', planFile, '--state', stateFile, '--journal', journalFile],
     true,
   );
@@ -369,7 +361,7 @@ test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined wi
     assert.deepEqual(record[key], prior[key], key);
   }
 
-  const replanned = runCli([
+  const replanned = cli([
     'plan',
     '--json',
     '--out',
@@ -383,9 +375,8 @@ test('B1: a rebuilt artifact with the same bytecode is reused and rebaselined wi
     '--max-spend-wei',
     '100000000000000000000',
   ]);
-  assert.equal(replanned.status, 0, `${replanned.stderr}\n${replanned.stdout}`);
   assert.ok(
-    JSON.parse(replanned.stdout).resources.every(
+    succeeded(replanned).resources.every(
       (resource) =>
         resource.action === 'reuse' &&
         resource.observation.stateComparison?.artifactDrift === undefined,

@@ -1,7 +1,4 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import test from 'node:test';
 import { keccak256, parseAbi, toBytes } from 'viem';
 import { normalizeArtifact } from '../src/artifacts.ts';
@@ -12,6 +9,7 @@ import { applyPlan } from '../src/execution/index.ts';
 import { readLocalJournal } from '../src/execution/journal.ts';
 import { readState } from '../src/state/index.ts';
 import { deployerA, owner, startAnvil } from './execution/chain.ts';
+import { workspace } from './harness.ts';
 
 const ADDRESS = '0x00000000000000000000000000000000000000a1';
 const selector = (signature) => keccak256(toBytes(signature)).slice(2, 10);
@@ -39,7 +37,7 @@ function runtime() {
 for (const pipeline of [false, true]) {
   test(`grouped call recovery and reuse preserve one signature (${pipeline ? 'pipeline' : 'serial'})`, async () => {
     const chain = await startAnvil();
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-grouped-checks-'));
+    const files = await workspace('etherplan-grouped-checks-');
     try {
       const code = runtime();
       await chain.rpc('anvil_setCode', [ADDRESS, code]);
@@ -94,8 +92,8 @@ resource "check" "unchanged" {
         plan,
         pipeline,
         signers: { deployer: [deployerA], owner },
-        stateFile: path.join(dir, 'state.json'),
-        journalFile: path.join(dir, 'journal.jsonl'),
+        stateFile: files.stateFile,
+        journalFile: files.journalFile,
         confirmations: 1,
         pollIntervalMs: 1,
       };
@@ -125,7 +123,7 @@ resource "check" "unchanged" {
       assert.equal(await chain.client.getTransactionCount({ address: owner.address }), 1);
     } finally {
       await chain.stop();
-      await rm(dir, { recursive: true, force: true });
+      await files.cleanup();
     }
   });
 }

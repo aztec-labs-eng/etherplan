@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { createPublicClient, http } from 'viem';
@@ -14,6 +13,7 @@ import { createPlan } from '../src/planning/index.ts';
 import { loadSpec } from '../src/input/project.ts';
 import { TEST_KEYS, deployerA, fixtureMany, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { applyDefaults, planDefaults, workspace } from './harness.ts';
 import { prepareJsonProject } from './project-cli.mjs';
 
 const sentinel = 'rpc-secret-sentinel-7349';
@@ -57,15 +57,6 @@ async function rejectingRpc(upstream, method = 'eth_sendRawTransaction') {
   };
 }
 
-async function localFiles() {
-  const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-rpc-redaction-'));
-  return {
-    directory,
-    stateFile: path.join(directory, 'state.json'),
-    journalFile: path.join(directory, 'journal.jsonl'),
-  };
-}
-
 async function records(file) {
   return (await readFile(file, 'utf8').catch(() => ''))
     .split('\n')
@@ -97,18 +88,14 @@ test('serial and pipeline broadcast rejections retain recoverable signatures wit
   for (const pipeline of [false, true]) {
     const chain = await startAnvil();
     const proxy = await rejectingRpc(chain.url);
-    const files = await localFiles();
+    const files = await workspace('etherplan-rpc-redaction-');
     try {
       const input = await planned(chain, pipeline);
       const events = [];
       const failure = await applyPlan({
+        ...applyDefaults(proxy.client, files),
         ...input,
-        client: proxy.client,
-        signers: { deployer: [deployerA] },
-        stateFile: files.stateFile,
-        journalFile: files.journalFile,
         pipeline,
-        pollIntervalMs: 20,
         receiptTimeoutMs: 180,
         reporter: (event) => {
           events.push(event);
@@ -146,7 +133,7 @@ test('serial and pipeline broadcast rejections retain recoverable signatures wit
     } finally {
       await proxy.close();
       await chain.stop();
-      await rm(files.directory, { recursive: true, force: true });
+      await files.cleanup();
     }
   }
 });
@@ -200,7 +187,7 @@ test('encrypted production journal stores no credential in clear fields or decod
 test('estimation errors with arbitrary response text stay out of journal, summary and CLI output', async () => {
   const chain = await startAnvil();
   const proxy = await rejectingRpc(chain.url, 'eth_estimateGas');
-  const files = await localFiles();
+  const files = await workspace('etherplan-rpc-redaction-');
   try {
     const input = await planned(chain);
     const failure = await applyPlan({
@@ -227,24 +214,22 @@ test('estimation errors with arbitrary response text stay out of journal, summar
       'RPC gas estimation failed.',
     );
 
-    const specFile = path.join(files.directory, 'spec.json');
-    const artifactFile = path.join(files.directory, 'Holder.json');
+    const specFile = path.join(files.dir, 'spec.json');
+    const artifactFile = path.join(files.dir, 'Holder.json');
     const cliSpec = structuredClone(input.spec);
     await writeFile(artifactFile, JSON.stringify(input.artifacts.get('holder00')));
     await writeFile(specFile, JSON.stringify(cliSpec));
     prepareJsonProject(specFile);
-    const mainFile = path.join(files.directory, 'main.ethp');
+    const mainFile = path.join(files.dir, 'main.ethp');
     const compiledSpec = await loadSpec(mainFile);
     const cliArtifacts = await loadArtifacts(compiledSpec, mainFile);
     const cliPlan = await createPlan({
+      ...planDefaults(chain.client),
       spec: compiledSpec,
       artifacts: cliArtifacts,
-      client: chain.client,
       signers: { deployers: [deployerA.address], parallel: false },
-      maxSpendWei: '100000000000000000000',
     });
-    const planFile = path.join(files.directory, 'plan.json');
-    await writeFile(planFile, JSON.stringify(cliPlan));
+    await writeFile(files.planFile, JSON.stringify(cliPlan));
     const oldArgv = process.argv;
     const oldCwd = process.cwd();
     const oldUrl = process.env.ETH_RPC_URL;
@@ -255,17 +240,17 @@ test('estimation errors with arbitrary response text stay out of journal, summar
     const planProxy = await rejectingRpc(chain.url, 'eth_chainId');
     const broadcastProxy = await rejectingRpc(chain.url);
     try {
-      process.chdir(files.directory);
+      process.chdir(files.dir);
       process.argv = [
         'node',
         'etherplan',
         'apply',
         '--plan',
-        planFile,
+        files.planFile,
         '--state',
-        path.join(files.directory, 'cli-state.json'),
+        path.join(files.dir, 'cli-state.json'),
         '--journal',
-        path.join(files.directory, 'cli-journal.jsonl'),
+        path.join(files.dir, 'cli-journal.jsonl'),
       ];
       process.env.ETH_RPC_URL = proxy.url;
       process.env.DEPLOYER_PRIVATE_KEYS = TEST_KEYS[0];
@@ -277,19 +262,19 @@ test('estimation errors with arbitrary response text stay out of journal, summar
       };
       await main();
       clean(output);
-      clean(await records(path.join(files.directory, 'cli-journal.jsonl')));
+      clean(await records(path.join(files.dir, 'cli-journal.jsonl')));
       assert.equal(process.exitCode, 1);
 
       output.length = 0;
-      const broadcastJournal = path.join(files.directory, 'cli-broadcast.jsonl');
+      const broadcastJournal = path.join(files.dir, 'cli-broadcast.jsonl');
       process.argv = [
         'node',
         'etherplan',
         'apply',
         '--plan',
-        planFile,
+        files.planFile,
         '--state',
-        path.join(files.directory, 'cli-broadcast-state.json'),
+        path.join(files.dir, 'cli-broadcast-state.json'),
         '--journal',
         broadcastJournal,
       ];
@@ -334,7 +319,7 @@ test('estimation errors with arbitrary response text stay out of journal, summar
   } finally {
     await proxy.close();
     await chain.stop();
-    await rm(files.directory, { recursive: true, force: true });
+    await files.cleanup();
   }
 });
 

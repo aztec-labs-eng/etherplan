@@ -1,60 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawn, spawnSync } from '../project-cli.mjs';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
+import { readFile } from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { projectDirectory, runCli, startCli } from '../cli.ts';
+import { readJournal, workspace } from '../harness.ts';
+import { accounts, startAnvil, TEST_KEYS } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const specFile = path.join(projectDirectory, 'test/fixtures/state-fixture.json');
-const ownerKey = '0xac0974bec39a17e36ba4a6b4d238ff944bacb478cbed5efcae784d7bf4f2ff80';
-const owner = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const [ownerKey] = TEST_KEYS;
+const owner = accounts[0].address.toLowerCase();
 
-function runSync(arguments_, rpcUrl, signed = false) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      ...(signed ? { DEPLOYER_PRIVATE_KEYS: ownerKey, OWNER_PRIVATE_KEY: ownerKey } : {}),
-    },
-  });
-}
+const SIGNED = { deployerKeys: [ownerKey], ownerKey };
 
-function runAsync(arguments_, rpcUrl) {
-  const child = spawn(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    env: {
-      ...process.env,
-      ETH_RPC_URL: rpcUrl,
-      DEPLOYER_PRIVATE_KEYS: ownerKey,
-      OWNER_PRIVATE_KEY: ownerKey,
-    },
-    stdio: ['ignore', 'pipe', 'pipe'],
-  });
-  let stdout = '';
-  let stderr = '';
-  child.stdout.on('data', (chunk) => {
-    stdout += chunk;
-  });
-  child.stderr.on('data', (chunk) => {
-    stderr += chunk;
-  });
-  return { child, output: () => ({ stdout, stderr }) };
-}
+const runSync = (arguments_, rpcUrl, signed = false) =>
+  runCli(arguments_, { rpcUrl, ...(signed ? SIGNED : {}) });
 
-async function readJournal(file) {
-  try {
-    return (await readFile(file, 'utf8')).split('\n').filter(Boolean).map(JSON.parse);
-  } catch (error) {
-    if (error.code === 'ENOENT') return [];
-    throw error;
-  }
-}
+const runAsync = (arguments_, rpcUrl) => startCli(arguments_, { rpcUrl, ...SIGNED });
 
 async function waitForPhase(file, child, phase) {
   const deadline = Date.now() + 10_000;
@@ -137,10 +99,9 @@ async function startRpcGate(target, stopAfter) {
 for (const phase of ['signed', 'broadcast', 'receipt']) {
   test(`apply resumes after SIGKILL at ${phase} without a duplicate transaction`, async () => {
     const anvil = await startAnvil();
-    const directory = await mkdtemp(path.join(os.tmpdir(), `etherplan-cli-${phase}-`));
-    const planFile = path.join(directory, 'plan.json');
-    const stateFile = path.join(directory, 'state.json');
-    const journalFile = path.join(directory, 'journal.jsonl');
+    const { planFile, stateFile, journalFile, cleanup } = await workspace(
+      `etherplan-cli-${phase}-`,
+    );
     let gate;
     try {
       const planned = runSync(
@@ -159,10 +120,10 @@ for (const phase of ['signed', 'broadcast', 'receipt']) {
           '--max-spend-wei',
           '100000000000000000000',
         ],
-        anvil.rpcUrl,
+        anvil.url,
       );
       assert.equal(planned.status, 0, `${planned.stderr}\n${planned.stdout}`);
-      gate = await startRpcGate(anvil.rpcUrl, phase);
+      gate = await startRpcGate(anvil.url, phase);
       const running = runAsync(
         [
           'apply',
@@ -196,7 +157,7 @@ for (const phase of ['signed', 'broadcast', 'receipt']) {
           '--journal',
           journalFile,
         ],
-        anvil.rpcUrl,
+        anvil.url,
         true,
       );
       assert.equal(
@@ -231,15 +192,12 @@ for (const phase of ['signed', 'broadcast', 'receipt']) {
       );
       assert.doesNotMatch(journalText, new RegExp(ownerKey.slice(2), 'i'));
 
-      const verified = runSync(
-        ['verify', '--fixture', specFile, '--state', stateFile],
-        anvil.rpcUrl,
-      );
+      const verified = runSync(['verify', '--fixture', specFile, '--state', stateFile], anvil.url);
       assert.equal(verified.status, 0, `${verified.stderr}\n${verified.stdout}`);
     } finally {
       await gate?.close();
-      await rm(directory, { recursive: true, force: true });
-      await stopAnvil(anvil);
+      await cleanup();
+      await anvil?.stop();
     }
   });
 }

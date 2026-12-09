@@ -2,9 +2,7 @@ import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createPublicClient, createWalletClient, http, keccak256, parseTransaction } from 'viem';
@@ -18,6 +16,7 @@ import {
   owner,
   startAnvil,
 } from './execution/chain.ts';
+import { applyDefaults, findResource, workspace } from './harness.ts';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 const CHILD = fileURLToPath(new URL('./execution/apply-child.ts', import.meta.url));
@@ -170,16 +169,6 @@ async function dropAcknowledgedHigherNonceProxy(upstream, { reportKnown = false 
   };
 }
 
-async function workspace() {
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-pipeline-'));
-  return {
-    dir,
-    stateFile: path.join(dir, 'state.json'),
-    journalFile: path.join(dir, 'journal.jsonl'),
-    planFile: path.join(dir, 'plan.json'),
-  };
-}
-
 async function recordsOf(file) {
   return (await readFile(file, 'utf8').catch(() => ''))
     .split('\n')
@@ -209,13 +198,9 @@ function inputFor(chain, n, maxSpendWei = '100000000000000000000') {
 
 function apply(chain, input, ws, options = {}) {
   return applyPlan({
+    ...applyDefaults(chain.client, ws),
     ...input,
-    client: chain.client,
-    signers: { deployer: [deployerA] },
-    stateFile: ws.stateFile,
-    journalFile: ws.journalFile,
     pipeline: true,
-    pollIntervalMs: 20,
     ...options,
   });
 }
@@ -232,7 +217,7 @@ test('P-20/P-21/P-30/P-31/P-35: ten signed transactions are durable before any b
   const chain = await startAnvil(['--no-mining']);
   try {
     const input = await inputFor(chain, 10);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await writeFile(ws.planFile, JSON.stringify(input.plan));
     const planHashBefore = createHash('sha256')
       .update(await readFile(ws.planFile))
@@ -265,9 +250,7 @@ test('P-20/P-21/P-30/P-31/P-35: ten signed transactions are durable before any b
             assert.equal(signed.transactionHash, keccak256(signed.rawTransaction));
             assert.equal(
               signed.dataHash,
-              keccak256(
-                input.plan.resources.find((resource) => resource.id === signed.actionId).tx.data,
-              ),
+              keccak256(findResource(input.plan, signed.actionId).tx.data),
             );
             for (const field of [
               'reservationId',
@@ -339,7 +322,7 @@ test('P-06/P-10/P-11/P-12: plan tampering, group funding, budget, and estimation
     const input = await inputFor(chain, 3);
     const tampered = structuredClone(input.plan);
     tampered.pipeline.waves[0].signerGroups[0].actions[1].nonceOffset = 7;
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await rejectsCode(apply(chain, { ...input, plan: tampered }, ws), 'plan-hash');
     assert.equal((await recordsOf(ws.journalFile)).length, 0);
 
@@ -354,7 +337,7 @@ test('P-06/P-10/P-11/P-12: plan tampering, group funding, budget, and estimation
     await chain.rpc('anvil_setBalance', [deployerA.address, '0x8ac7230489e80000']);
 
     await rejectsCode(
-      apply(chain, await inputFor(chain, 3, '1'), await workspace()),
+      apply(chain, await inputFor(chain, 3, '1'), await workspace('etherplan-pipeline-')),
       'budget-exceeded',
     );
 
@@ -369,7 +352,7 @@ test('P-06/P-10/P-11/P-12: plan tampering, group funding, budget, and estimation
         return target[property];
       },
     });
-    const estimateWs = await workspace();
+    const estimateWs = await workspace('etherplan-pipeline-');
     await rejectsCode(apply(chain, input, estimateWs, { client }), 'estimate-failed');
     assert.equal(
       (await recordsOf(estimateWs.journalFile)).filter((record) =>
@@ -387,7 +370,7 @@ test('gas estimates that finish out of order stay with their own transactions', 
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const estimated = new Map();
     let calls = 0;
     const client = new Proxy(chain.client, {
@@ -421,7 +404,7 @@ test('the earliest failed gas estimate is reported after every started estimate 
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     let calls = 0;
     let active = 0;
     const client = new Proxy(chain.client, {
@@ -464,7 +447,7 @@ test('a partial reservation charges its whole group once on recovery', async () 
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 3);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await writeFile(ws.planFile, JSON.stringify(input.plan));
     const killed = await runChild({
       rpcUrl: chain.url,
@@ -509,7 +492,7 @@ test('pipeline recovery replaces a stuck reserved nonce and recognizes the mined
   const chain = await startAnvil(['--no-mining']);
   try {
     const input = await inputFor(chain, 1);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await rejectsCode(
       apply(chain, input, ws, {
         fees: { maxFeePerGas: 10_000_000_000n, maxPriorityFeePerGas: 2_000_000_000n },
@@ -573,7 +556,7 @@ test('P-60/P-62–P-67: interrupted reservations resume without duplicate signat
     const chain = await startAnvil();
     try {
       const input = await inputFor(chain, 4);
-      const ws = await workspace();
+      const ws = await workspace('etherplan-pipeline-');
       await writeFile(ws.planFile, JSON.stringify(input.plan));
       const killed = await runChild({
         rpcUrl: chain.url,
@@ -648,7 +631,7 @@ test('B4: a partially signed two-signer wave resumes its original nonces, includ
         maxSpendWei: '100000000000000000000',
       });
       const input = { plan, spec, artifacts };
-      const ws = await workspace();
+      const ws = await workspace('etherplan-pipeline-');
       await writeFile(ws.planFile, JSON.stringify(plan));
       const killed = await runChild({
         rpcUrl: chain.url,
@@ -766,7 +749,7 @@ test('B4: a shortfall, nonce conflict, or corrupt second signer intent stops rec
         maxSpendWei: '100000000000000000000',
       });
       const input = { plan, spec, artifacts };
-      const ws = await workspace();
+      const ws = await workspace('etherplan-pipeline-');
       await writeFile(ws.planFile, JSON.stringify(plan));
       const killed = await runChild({
         rpcUrl: chain.url,
@@ -838,7 +821,7 @@ test('P-50/P-51: an external transaction consuming a reserved nonce stops repeat
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await writeFile(ws.planFile, JSON.stringify(input.plan));
     const killed = await runChild({
       rpcUrl: chain.url,
@@ -877,7 +860,7 @@ test('P-41: a slow response for the lower nonce does not block the next broadcas
   const proxy = await slowFirstBroadcastProxy(chain.url);
   try {
     const input = await inputFor(chain, 3);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const pending = apply(chain, input, ws, { client: proxy.client, receiptTimeoutMs: 5_000 });
     await until(() => proxy.sends.length > 0, 'first broadcast');
     await sleep(100);
@@ -902,7 +885,7 @@ test('P-68/P-82: resume rejects altered signed bytes before any broadcast', asyn
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await writeFile(ws.planFile, JSON.stringify(input.plan));
     const killed = await runChild({
       rpcUrl: chain.url,
@@ -951,7 +934,7 @@ test('P-40: a temporarily rejected higher nonce is retried with identical signed
   const proxy = await rejectHigherNonceProxy(chain.url);
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const result = await apply(chain, input, ws, { client: proxy.client, receiptTimeoutMs: 5_000 });
     assert.equal(result.status, 'applied');
     const retryPayloads = proxy.sends.filter((send) => send.nonce === 1).map((send) => send.raw);
@@ -980,7 +963,7 @@ test('an acknowledged higher nonce that disappears is rebroadcast with the same 
   const proxy = await dropAcknowledgedHigherNonceProxy(chain.url);
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const result = await apply(chain, input, ws, { client: proxy.client, receiptTimeoutMs: 5_000 });
     assert.equal(result.status, 'applied');
     assert.equal(proxy.sends.length, 2);
@@ -1008,7 +991,7 @@ test('an acknowledged higher nonce still reported as pending is retried with the
   const proxy = await dropAcknowledgedHigherNonceProxy(chain.url, { reportKnown: true });
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const result = await apply(chain, input, ws, { client: proxy.client, receiptTimeoutMs: 5_000 });
     assert.equal(result.status, 'applied');
     assert.equal(proxy.sends.length, 2);
@@ -1026,7 +1009,7 @@ test('P-52: a reverted middle nonce does not prevent later signed actions from s
   const chain = await startAnvil();
   try {
     const input = await inputFor(chain, 4);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     let estimates = 0;
     const client = new Proxy(chain.client, {
       get(target, property) {
@@ -1062,10 +1045,7 @@ test('P-52: a reverted middle nonce does not prevent later signed actions from s
       records.filter((record) => record.phase === 'failed' && record.code === 'reverted').length,
       1,
     );
-    assert.equal(
-      failure.result.resources.find((resource) => resource.id === 'contract:holder02').outcome,
-      'failed',
-    );
+    assert.equal(findResource(failure.result, 'contract:holder02').outcome, 'failed');
   } finally {
     await chain.stop();
   }
@@ -1075,7 +1055,7 @@ test('P-13: unknown pending signer transaction is rejected before reservation', 
   const chain = await startAnvil(['--no-mining']);
   try {
     const input = await inputFor(chain, 3);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     const wallet = createWalletClient({ account: deployerA, transport: http(chain.url) });
     await wallet.sendTransaction({ to: deployerA.address, value: 0n, nonce: 0, chain: null });
     await rejectsCode(apply(chain, input, ws), 'nonce-conflict');
@@ -1111,13 +1091,10 @@ async function assertCallsApplied(chain, ws, result, satisfied) {
   assert.equal(result.status, 'applied');
   const sent = [0, 1, 2].filter((index) => !satisfied.includes(index));
   for (const index of [0, 1, 2]) {
-    const outcome = result.resources.find((resource) => resource.id === `call:bind${index}`);
+    const outcome = findResource(result, `call:bind${index}`);
     assert.equal(outcome.outcome, satisfied.includes(index) ? 'already-satisfied' : 'applied');
   }
-  assert.equal(
-    result.resources.find((resource) => resource.id === 'contract:holder').outcome,
-    'applied',
-  );
+  assert.equal(findResource(result, 'contract:holder').outcome, 'applied');
   // The calls that remain take consecutive nonces in their saved order.
   const signed = (await recordsOf(ws.journalFile)).filter(
     (record) => record.phase === 'signed' && record.actionId.startsWith('call:'),
@@ -1141,7 +1118,7 @@ test('an action that is already satisfied at apply takes no nonce, and the later
         { id: 'call:bind1', nonceOffset: 1 },
         { id: 'call:bind2', nonceOffset: 2 },
       ]);
-      const ws = await workspace();
+      const ws = await workspace('etherplan-pipeline-');
       const result = await apply(chain, input, ws, { signers: ownerSigners });
       await assertCallsApplied(chain, ws, result, satisfied);
     } catch (error) {
@@ -1164,7 +1141,7 @@ test('an interrupted wave with an already satisfied action resumes its reserved 
     try {
       const satisfied = [1];
       const input = await callsInput(chain, satisfied);
-      const ws = await workspace();
+      const ws = await workspace('etherplan-pipeline-');
       await writeFile(ws.planFile, JSON.stringify(input.plan));
       const killed = await runChild({
         rpcUrl: chain.url,
@@ -1206,7 +1183,7 @@ test('a resumed wave stops when an action that it left out is no longer satisfie
   try {
     const satisfied = [1];
     const input = await callsInput(chain, satisfied);
-    const ws = await workspace();
+    const ws = await workspace('etherplan-pipeline-');
     await writeFile(ws.planFile, JSON.stringify(input.plan));
     const killed = await runChild({
       rpcUrl: chain.url,
@@ -1220,9 +1197,7 @@ test('a resumed wave stops when an action that it left out is no longer satisfie
       crash: { phase: 'signed', occurrence: 4 },
     });
     assert.equal(killed.signal, 'SIGKILL', killed.stderr);
-    const registry1 = input.plan.resources.find(
-      (resource) => resource.id === 'contract:registry1',
-    ).address;
+    const registry1 = findResource(input.plan, 'contract:registry1').address;
     const wallet = createWalletClient({ account: owner, transport: http(chain.url) });
     const hash = await wallet.sendTransaction({
       chain: null,

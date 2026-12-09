@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { applyPlan } from '../src/execution/index.ts';
 import { deploymentScope } from '../src/execution/backends.ts';
@@ -9,6 +7,7 @@ import { intentForSigned } from '../src/execution/journal.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, fixture, fixtureMany, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { applyDefaults, planDefaults, workspace } from './harness.ts';
 
 async function journal(file: string) {
   return (await readFile(file, 'utf8'))
@@ -19,7 +18,7 @@ async function journal(file: string) {
 
 async function setup(pipeline = false) {
   const chain = await startAnvil(['--chain-id', '31338']);
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-orphan-intent-'));
+  const { stateFile, journalFile } = await workspace('etherplan-orphan-intent-');
   const input = pipeline ? fixtureMany(3) : fixture({ withCall: false });
   if (!pipeline) {
     input.spec.contracts = input.spec.contracts.filter((contract) => contract.id === 'alpha');
@@ -34,7 +33,6 @@ async function setup(pipeline = false) {
       : { signers: { deployers: [deployerA.address] } }),
     maxSpendWei: '100000000000000000000',
   });
-  const journalFile = path.join(dir, 'journal.jsonl');
   let signatures = 0;
   const signedNonces: unknown[] = [];
   const signer = {
@@ -46,12 +44,10 @@ async function setup(pipeline = false) {
     },
   };
   const options = {
+    ...applyDefaults(chain.client, { stateFile, journalFile }),
     ...input,
     plan,
-    client: chain.client,
     signers: { deployer: [signer] },
-    stateFile: path.join(dir, 'state.json'),
-    journalFile,
     pipeline,
     pollIntervalMs: 10,
   };
@@ -177,12 +173,7 @@ test('encrypted production journal survives both crash boundaries and blocks ano
       input.spec.chainId = 31338;
       input.spec.contracts = input.spec.contracts.filter((contract) => contract.id === name);
       input.artifacts = new Map([[name, input.artifacts.get(name)!]]);
-      const plan = await createPlan({
-        ...input,
-        client: chain.client,
-        signers: { deployers: [deployerA.address] },
-        maxSpendWei: '100000000000000000000',
-      });
+      const plan = await createPlan({ ...planDefaults(chain.client), ...input });
       const scope = deploymentScope({ project, environment: 'x', label: 'same' }, plan.chain);
       return { input, plan, scope };
     };

@@ -9,6 +9,7 @@ import { createAwsBackend } from '../src/execution/aws.ts';
 import { acquireLeases, deploymentScope, lockScopes } from '../src/execution/backends.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, deployerB, fixture, startAnvil } from './execution/chain.ts';
+import { planDefaults } from './harness.ts';
 
 const childFile = fileURLToPath(
   new URL('./execution/local-journal-lock-child.ts', import.meta.url),
@@ -179,12 +180,7 @@ test('separate local processes cannot reuse a signer after a holder dies with du
       input.spec.chainId = 31339;
       input.spec.contracts = input.spec.contracts.filter((contract) => contract.id === name);
       input.artifacts = new Map([[name, input.artifacts.get(name)]]);
-      const plan = await createPlan({
-        ...input,
-        client: localChain.client,
-        signers: { deployers: [deployerA.address] },
-        maxSpendWei: '100000000000000000000',
-      });
+      const plan = await createPlan({ ...planDefaults(localChain.client), ...input });
       const planFile = path.join(dir, `${prefix}.plan.json`);
       await writeFile(planFile, JSON.stringify(plan));
       return {

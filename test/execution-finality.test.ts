@@ -1,13 +1,12 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import { test } from 'node:test';
 import { InternalRpcError, TransactionNotFoundError, TransactionReceiptNotFoundError } from 'viem';
 import { applyPlan } from '../src/execution/index.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { readState } from '../src/state/index.ts';
-import { deployerA, fixture, owner, startAnvil } from './execution/chain.ts';
+import { deployerA, fixture, startAnvil } from './execution/chain.ts';
+import { applyDefaults, findResource, planDefaults, workspace } from './harness.ts';
 
 async function setup(chain) {
   const input = fixture({ withCall: false });
@@ -17,21 +16,12 @@ async function setup(chain) {
   input.artifacts = new Map(
     [...input.artifacts].filter(([name]) => ['alpha', 'gamma'].includes(name)),
   );
-  const plan = await createPlan({
-    ...input,
-    client: chain.client,
-    signers: { deployers: [deployerA.address] },
-    maxSpendWei: '100000000000000000000',
-  });
-  const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-finality-'));
-  const journalFile = path.join(dir, 'journal.jsonl');
+  const plan = await createPlan({ ...planDefaults(chain.client), ...input });
+  const files = await workspace('etherplan-finality-');
   return {
+    ...applyDefaults(chain.client, files),
     ...input,
     plan,
-    client: chain.client,
-    signers: { deployer: [deployerA] },
-    stateFile: path.join(dir, 'state.json'),
-    journalFile,
     pollIntervalMs: 10,
     receiptTimeoutMs: 2_000,
   };
@@ -194,12 +184,10 @@ const boundaries = {
   async reused(chain, input) {
     assert.equal((await applyPlan(input)).status, 'applied');
     const plan = await createPlan({
+      ...planDefaults(chain.client),
       spec: input.spec,
       artifacts: input.artifacts,
-      client: chain.client,
       state: await readState(input.stateFile),
-      signers: { deployers: [deployerA.address] },
-      maxSpendWei: '100000000000000000000',
     });
     return { input: { ...input, plan }, armed: true };
   },
@@ -328,21 +316,17 @@ test('an outage while checking a reverted call stops resumably, and the rerun re
   try {
     const { spec, artifacts } = fixture();
     const plan = await createPlan({
+      ...planDefaults(chain.client, { owner: true }),
       spec,
       artifacts,
-      client: chain.client,
-      signers: { deployers: [deployerA.address], owner: owner.address },
-      maxSpendWei: '100000000000000000000',
     });
-    const registry = plan.resources.find((resource) => resource.id === 'contract:registry');
-    const dir = await mkdtemp(path.join(os.tmpdir(), 'etherplan-finality-'));
+    const registry = findResource(plan, 'contract:registry');
+    const files = await workspace('etherplan-finality-');
     const input = {
+      ...applyDefaults(chain.client, files, { owner: true }),
       spec,
       artifacts,
       plan,
-      signers: { deployer: [deployerA], owner },
-      stateFile: path.join(dir, 'state.json'),
-      journalFile: path.join(dir, 'journal.jsonl'),
       pollIntervalMs: 10,
       gasMultiplier: 1,
     };

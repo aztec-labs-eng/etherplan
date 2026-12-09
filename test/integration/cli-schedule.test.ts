@@ -1,24 +1,19 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { copyFile, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
 import { hashJson } from '../../src/identity.ts';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { projectDirectory, runCli } from '../cli.ts';
+import { accounts, startAnvil } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-const primary = '0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266';
-const secondary = '0x70997970C51812dc3A010C7d01b50e0d17dc79C8';
+const [primary, secondary] = accounts.map((account) => account.address);
 let anvil;
 let rpcUrl;
 
 function runSchedule(deployers, spec = 'test/fixtures/parallel-lab.json', parallel = false) {
-  return spawnSync(
-    process.execPath,
+  return runCli(
     [
-      'dist/cli.js',
       'schedule',
       '--fixture',
       spec,
@@ -26,29 +21,21 @@ function runSchedule(deployers, spec = 'test/fixtures/parallel-lab.json', parall
       deployers.join(','),
       ...(parallel ? ['--parallel'] : []),
     ],
-    {
-      cwd: projectDirectory,
-      encoding: 'utf8',
-      env: { ...process.env, ETH_RPC_URL: rpcUrl },
-    },
+    { rpcUrl },
   );
 }
 
-function runCli(...arguments_) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...arguments_], {
-    cwd: projectDirectory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: rpcUrl },
-  });
+function cli(...arguments_) {
+  return runCli(arguments_, { rpcUrl });
 }
 
 before(async () => {
   anvil = await startAnvil();
-  rpcUrl = anvil.rpcUrl;
+  rpcUrl = anvil.url;
 });
 
 after(async () => {
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('schedule defaults to the primary deployer and uses both only with --parallel', () => {
@@ -89,7 +76,7 @@ test('schedule defaults to the primary deployer and uses both only with --parall
       schedule.waves.flatMap((wave) => wave.batches.flat()).map((item) => [item.id, item.address]),
     );
   assert.deepEqual(addresses(second), addresses(first));
-  assert.match(runCli('schedule', '--help').stdout, /default: serial/);
+  assert.match(cli('schedule', '--help').stdout, /default: serial/);
 });
 
 test('schema 2 schedules a stored address in the same wave and explains each execution edge', () => {
@@ -129,8 +116,7 @@ test('saved schedules validate identity before funding and keep blocked plans in
   const artifactFile = path.join(directory, 'Minimal.json');
   const planFile = path.join(directory, 'plan.json');
   const source = path.join(projectDirectory, 'test/fixtures');
-  const schedule = (...args) =>
-    runCli('schedule', '--fixture', specFile, '--plan', planFile, ...args);
+  const schedule = (...args) => cli('schedule', '--fixture', specFile, '--plan', planFile, ...args);
   const save = async (plan) => writeFile(planFile, JSON.stringify(plan));
   const rehash = (plan) => {
     const { planHash, ...fields } = plan;
@@ -139,7 +125,7 @@ test('saved schedules validate identity before funding and keep blocked plans in
   try {
     await copyFile(path.join(source, 'minimal-create2.json'), specFile);
     await copyFile(path.join(source, 'Minimal.json'), artifactFile);
-    const planned = runCli(
+    const planned = cli(
       'plan',
       '--json',
       '--fixture',
@@ -174,14 +160,14 @@ test('saved schedules validate identity before funding and keep blocked plans in
       '--max-spend-wei',
       '100000000000000000000',
     ];
-    assert.equal(runCli(...pipelineArgs).status, 0);
+    assert.equal(cli(...pipelineArgs).status, 0);
     const pinnedSerial = schedule();
     assert.equal(pinnedSerial.status, 0, pinnedSerial.stderr);
     assert.equal(JSON.parse(pinnedSerial.stdout).parallel, false);
     const incompatible = schedule('--parallel');
     assert.equal(incompatible.status, 1);
     assert.match(incompatible.stderr, /pins serial scheduling/);
-    assert.equal(runCli(...pipelineArgs, '--parallel').status, 0);
+    assert.equal(cli(...pipelineArgs, '--parallel').status, 0);
     const pinnedParallel = schedule();
     assert.equal(pinnedParallel.status, 0, pinnedParallel.stderr);
     assert.equal(JSON.parse(pinnedParallel.stdout).parallel, true);
@@ -223,7 +209,7 @@ test('saved schedules validate identity before funding and keep blocked plans in
     expectStale('stale-observation');
 
     await copyFile(path.join(source, 'minimal-absent-external.json'), specFile);
-    const blockedPlan = runCli(
+    const blockedPlan = cli(
       'plan',
       '--json',
       '--fixture',

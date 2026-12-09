@@ -1,34 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawnSync as nodeSpawnSync } from 'node:child_process';
-import { spawnSync } from '../project-cli.mjs';
 import { copyFile, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { projectDirectory, runCli, succeeded } from '../cli.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
-
-function runCliFrom(directory, ...arguments_) {
-  return spawnSync(process.execPath, [path.join(projectDirectory, 'dist/cli.js'), ...arguments_], {
-    cwd: directory,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: '' },
-  });
-}
-
-function runCli(...arguments_) {
-  return runCliFrom(projectDirectory, ...arguments_);
+function cli(...arguments_) {
+  return runCli(arguments_);
 }
 
 function parseSuccess(result) {
-  assert.equal(result.status, 0, result.stderr);
+  const value = succeeded(result);
   assert.equal(result.stderr, '');
-  return JSON.parse(result.stdout);
+  return value;
 }
 
 test('graph reports the deployment and binding order', () => {
-  const result = runCli('graph', '--fixture', 'test/fixtures/state-fixture.json');
+  const result = cli('graph', '--fixture', 'test/fixtures/state-fixture.json');
 
   const graph = parseSuccess(result);
   assert.deepEqual(
@@ -43,7 +31,7 @@ test('graph reports the deployment and binding order', () => {
 test('schema 2 graph and validate show both graphs with edge reasons and creation warnings', () => {
   const warning =
     'contract:gamma constructor references contracts.alpha.address without an execution dependency; confirm its constructor does not call the referenced contract.';
-  const graph = parseSuccess(runCli('graph', '--fixture', 'test/fixtures/split-lab.json'));
+  const graph = parseSuccess(cli('graph', '--fixture', 'test/fixtures/split-lab.json'));
   assert.deepEqual(graph.resolution.find((node) => node.id === 'contract:gamma').needs, [
     {
       id: 'contract:alpha',
@@ -59,22 +47,17 @@ test('schema 2 graph and validate show both graphs with edge reasons and creatio
   );
   assert.deepEqual(graph.warnings, [warning]);
 
-  const validation = parseSuccess(runCli('validate', '--fixture', 'test/fixtures/split-lab.json'));
+  const validation = parseSuccess(cli('validate', '--fixture', 'test/fixtures/split-lab.json'));
   assert.deepEqual(validation.warnings, [warning]);
   assert.deepEqual(
-    parseSuccess(runCli('validate', '--fixture', 'test/fixtures/parallel-lab.json')).warnings,
+    parseSuccess(cli('validate', '--fixture', 'test/fixtures/parallel-lab.json')).warnings,
     [],
   );
 });
 
 test('commands require main.ethp and bundle other .ethp files in the working directory', async () => {
   const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-cli-spec-'));
-  const run = (...args) =>
-    nodeSpawnSync(process.execPath, [path.join(projectDirectory, 'dist/cli.js'), ...args], {
-      cwd: directory,
-      encoding: 'utf8',
-      env: { ...process.env, ETH_RPC_URL: '' },
-    });
+  const run = (...args) => runCli(args, { cwd: directory });
   try {
     const missing = run('graph');
     assert.equal(missing.status, 1);
@@ -84,7 +67,7 @@ test('commands require main.ethp and bundle other .ethp files in the working dir
       path.join(projectDirectory, 'test/fixtures/state-fixture.json'),
       path.join(directory, 'spec.json'),
     );
-    assert.match(run('graph').stderr, /main\.ethp/);
+    assert.match(runCli(['graph'], { cwd: directory, raw: true }).stderr, /main\.ethp/);
     await rm(path.join(directory, 'spec.json'));
     await writeFile(
       path.join(directory, 'main.ethp'),
@@ -104,14 +87,14 @@ test('commands require main.ethp and bundle other .ethp files in the working dir
 });
 
 test('impact reports constructor-value replacements in dependency order', () => {
-  const first = runCli(
+  const first = cli(
     'impact',
     '--fixture',
     'test/fixtures/parallel-lab.json',
     '--value',
     'upstream',
   );
-  const second = runCli(
+  const second = cli(
     'impact',
     '--fixture',
     'test/fixtures/parallel-lab.json',
@@ -126,7 +109,7 @@ test('impact reports constructor-value replacements in dependency order', () => 
 });
 
 test('graph rejects a missing resource reference before it reads a chain', () => {
-  const result = runCli('graph', '--fixture', 'test/fixtures/missing-reference.json');
+  const result = cli('graph', '--fixture', 'test/fixtures/missing-reference.json');
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /references unknown contracts\.missing/);
@@ -134,7 +117,7 @@ test('graph rejects a missing resource reference before it reads a chain', () =>
 });
 
 test('graph rejects a dependency cycle before it reads a chain', () => {
-  const result = runCli('graph', '--fixture', 'test/fixtures/cycle.json');
+  const result = cli('graph', '--fixture', 'test/fixtures/cycle.json');
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /dependency cycle/i);
@@ -142,7 +125,7 @@ test('graph rejects a dependency cycle before it reads a chain', () => {
 });
 
 test('the specification rejects signer secrets and unknown fields', () => {
-  const result = runCli('graph', '--fixture', 'test/fixtures/secret-in-spec.json');
+  const result = cli('graph', '--fixture', 'test/fixtures/secret-in-spec.json');
 
   assert.equal(result.status, 1);
   assert.match(result.stderr, /unknown field privateKey|privateKey/i);

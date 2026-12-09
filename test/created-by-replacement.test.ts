@@ -6,6 +6,7 @@ import { createPlan, prepareResources } from '../src/planning/index.ts';
 import { recordResource } from '../src/state/index.ts';
 import { holderArtifact } from './execution/contracts.ts';
 import { startAnvil } from './execution/chain.ts';
+import { findResource } from './harness.ts';
 
 const FACTORY_V1 = '0x00000000000000000000000000000000000000f1';
 const FACTORY_V2 = '0x00000000000000000000000000000000000000f2';
@@ -119,7 +120,7 @@ test('a call-created contract whose creating call moved to a new target is a rep
     'call:deployPortal': 'call',
     'contract:portal': 'verify',
   });
-  const portal = moved.resources.find(({ id }) => id === 'contract:portal');
+  const portal = findResource(moved, 'contract:portal');
   const comparison = portal.observation.stateComparison;
   assert.equal(comparison.previousAddress, PORTAL_V1);
   assert.equal(comparison.identityMatches, true);
@@ -142,7 +143,7 @@ test('a call-created contract whose creating call moved to a new target is a rep
 
 test('a call-created contract that moves while its creating call keeps its target stays a conflict', async () => {
   const unexplained = await plan(FACTORY_V1, PORTAL_V2);
-  const portal = unexplained.resources.find(({ id }) => id === 'contract:portal');
+  const portal = findResource(unexplained, 'contract:portal');
   assert.equal(portal.action, 'conflict');
   assert.equal(portal.observation.stateComparison.replacement, false);
   assert.equal(portal.observation.stateComparison.creatorChange, undefined);

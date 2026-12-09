@@ -1,24 +1,16 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from '../project-cli.mjs';
 import { after, before, test } from 'node:test';
-import { fileURLToPath } from 'node:url';
-import { startAnvil, stopAnvil } from './anvil.ts';
+import { runCli } from '../cli.ts';
+import { accounts, startAnvil } from '../execution/chain.ts';
 
-const projectDirectory = fileURLToPath(new URL('../..', import.meta.url));
 const predictedAddress = '0x9b4d20e8136d023abd3f1e51ffb5f33002b30500';
-const signer = '0xf39fd6e51aad88f6f4ce6ab8827279cfffb92266';
+const signer = accounts[0].address.toLowerCase();
 let anvil;
 
 function runVerify() {
-  return spawnSync(
-    process.execPath,
-    ['dist/cli.js', 'verify', '--fixture', 'test/fixtures/minimal-create2.json'],
-    {
-      cwd: projectDirectory,
-      encoding: 'utf8',
-      env: { ...process.env, ETH_RPC_URL: anvil.rpcUrl },
-    },
-  );
+  return runCli(['verify', '--fixture', 'test/fixtures/minimal-create2.json'], {
+    rpcUrl: anvil.url,
+  });
 }
 
 before(async () => {
@@ -26,7 +18,7 @@ before(async () => {
 });
 
 after(async () => {
-  await stopAnvil(anvil);
+  await anvil?.stop();
 });
 
 test('verify fails on absent, wrong, or unproven CREATE2 runtime without a write', async () => {

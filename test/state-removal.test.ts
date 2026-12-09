@@ -7,8 +7,7 @@ import { removeFromStoredState } from '../src/execution/state-removal.ts';
 import { createPlan } from '../src/planning/index.ts';
 import { deployerA, fixture, owner, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
-
-const maxSpendWei = '100000000000000000000';
+import { planDefaults } from './harness.ts';
 
 // The ids state rm takes as declared: every resource of the spec.
 const declaredBy = (spec) =>
@@ -34,14 +33,7 @@ async function setup() {
   );
   const backend = memoryBackend(scope);
   const plan = (input, state = null, journalRecords = []) =>
-    createPlan({
-      ...input,
-      client: chain.client,
-      state,
-      journalRecords,
-      signers: { deployers: [deployerA.address], owner: owner.address },
-      maxSpendWei,
-    });
+    createPlan({ ...planDefaults(chain.client, { owner: true }), ...input, state, journalRecords });
   const apply = async (input, hooks) =>
     applyPlan({
       ...input,

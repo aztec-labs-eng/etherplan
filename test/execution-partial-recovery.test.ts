@@ -1,7 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import { applyPlan } from '../src/execution/index.ts';
 import { readStoredJournal } from '../src/execution/backends.ts';
@@ -10,6 +8,7 @@ import { createPlan } from '../src/planning/index.ts';
 import { hashJson } from '../src/identity.ts';
 import { deployerA, fixture, owner, startAnvil } from './execution/chain.ts';
 import { memoryBackend } from './execution/memory-backend.ts';
+import { workspace } from './harness.ts';
 
 const signers = { deployer: [deployerA], owner };
 const policy = {
@@ -20,10 +19,8 @@ const policy = {
 for (const mode of ['local', 'production'] as const) {
   test(`${mode} planning recovers completed deployments after a later postcondition failure`, async () => {
     const chain = await startAnvil();
-    const directory = await mkdtemp(path.join(os.tmpdir(), 'etherplan-partial-recovery-'));
+    const { stateFile, journalFile, cleanup } = await workspace('etherplan-partial-recovery-');
     try {
-      const stateFile = path.join(directory, 'state.json');
-      const journalFile = path.join(directory, 'journal.jsonl');
       const genesisHash = (await chain.client.getBlock({ blockNumber: 0n })).hash;
       const scope = {
         project: 'test',
@@ -129,7 +126,7 @@ for (const mode of ['local', 'production'] as const) {
         assert.ok(record.transactions.includes(record.creationProof.transactionHash));
       }
     } finally {
-      await rm(directory, { recursive: true, force: true });
+      await cleanup();
       await chain.stop();
     }
   });

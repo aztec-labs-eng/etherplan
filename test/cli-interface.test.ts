@@ -4,18 +4,14 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { UsageError, validateCombination } from '../src/cli/options.ts';
+import { projectDirectory as root, runCli } from './cli.ts';
 
-const root = fileURLToPath(new URL('..', import.meta.url));
 const packageVersion = JSON.parse(
   readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
 ).version;
 
 function cli(...args) {
-  return spawnSync(process.execPath, ['dist/cli.js', ...args], {
-    cwd: root,
-    encoding: 'utf8',
-    env: { ...process.env, ETH_RPC_URL: '' },
-  });
+  return runCli(args);
 }
 
 test('the CLI exposes its version and command help without a spec or RPC', () => {
