@@ -47,6 +47,8 @@ test('the CLI exposes its version and command help without a spec or RPC', () =>
   }
   assert.match(cli('help', 'plan').stdout, /--out.*plan\.json/);
   assert.match(cli('import', '--help').stdout, /--rebaseline/);
+  assert.match(cli('import', '--help').stdout, /--backend/);
+  assert.match(cli('import', '--help').stdout, /--journal/);
   assert.match(cli('apply', '--help').stdout, /--signer-module/);
   assert.match(cli('apply', '--help').stdout, /--json/);
   assert.match(cli('verify', '--help').stdout, /--json/);

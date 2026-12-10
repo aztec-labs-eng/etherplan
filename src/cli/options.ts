@@ -123,8 +123,8 @@ export const COMMANDS = {
     ],
   },
   import: {
-    description: 'Record a verified existing contract in local state.',
-    options: ['state', 'id', 'creation-tx', 'rebaseline', ...INPUTS],
+    description: 'Record a verified existing contract in local or backend state.',
+    options: ['state', 'journal', 'backend', 'id', 'creation-tx', 'rebaseline', ...INPUTS],
   },
   'state rm': {
     description: 'Remove resources from state without touching the chain.',

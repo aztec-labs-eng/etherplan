@@ -25,6 +25,6 @@ resource "contract" "registry" {
 
 ## Import
 
-Use `import --id contract:name` to adopt a verified existing contract into local state. For a direct CREATE deployment with a private immutable, pass `--creation-tx 0x…` when the creation transaction is needed as proof. Import sends no transaction.
+Use `import --id contract:name` to adopt a verified existing contract into local state, or add `--backend backend.json` for an initialized AWS scope. For a direct CREATE deployment with a private immutable, pass `--creation-tx 0x…` when the creation transaction is needed as proof. Import sends no transaction.
 
 [Next: Import an existing contract](import.md) · [Write checks](../project/syntax-and-resources.md)
